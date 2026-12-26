@@ -19,3 +19,12 @@ coverage/
 next-env.d.ts
 tsconfig.tsbuildinfo
 tools/enquiry-review/node_modules/
+
+# Capacitor native build output (projects themselves are committed)
+mobile/node_modules/
+mobile/android/.gradle/
+mobile/android/app/build/
+mobile/android/build/
+mobile/android/local.properties
+mobile/ios/App/Pods/
+mobile/ios/DerivedData/

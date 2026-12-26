@@ -27,6 +27,7 @@
   },
   "include": [
     "lib/exchange/**/*.js",
+    "lib/native/**/*.js",
     "pages/exchange/**/*.js",
     "pages/api/exchange/**/*.js",
     "pages/dashboard.js",

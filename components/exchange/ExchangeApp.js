@@ -17,6 +17,12 @@ import { draftNegotiationReply, translateText } from "@/lib/exchange/negotiation
 import { validateCounterOffer, acceptCounterOffer } from "@/lib/exchange/counterOffer.js";
 import { convertDistance, formatMoney, kmToMiles, round } from "@/lib/exchange/units.js";
 import { parseAdr, verifyAdrCompliance } from "@/lib/exchange/adr.js";
+import { loadAppMode, saveAppMode } from "@/lib/exchange/store.js";
+import { DISPATCHER_MORE, parseDeepLink, tabsForMode } from "@/lib/exchange/mobile.js";
+import { listenForDeepLinks, nativePlatform, registerPushNotifications } from "@/lib/native/device.js";
+import { DEFAULT_PUSH_PREFS, normalizePushPrefs } from "@/lib/exchange/pushRegister.js";
+import DocumentCapture from "@/components/exchange/DocumentCapture.js";
+import { DriverDocs, DriverGps, DriverLoads, DriverStatus } from "@/components/exchange/DriverMode.js";
 
 const VIEWS = [
   ["dashboard", "Dashboard"],
@@ -31,6 +37,10 @@ const VIEWS = [
   ["intake", "AI intake"],
   ["compliance", "Compliance OCR"],
   ["settings", "Settings"],
+  ["driver-loads", "Assigned loads"],
+  ["driver-status", "Status"],
+  ["driver-gps", "Live GPS"],
+  ["driver-docs", "CMR / POD"],
 ];
 
 async function api(action, body) {
@@ -58,6 +68,8 @@ export default function ExchangeApp() {
   const [notice, setNotice] = useState("");
   const [noticeTone, setNoticeTone] = useState("ok");
   const [intakeDraft, setIntakeDraft] = useState(null);
+  const [mode, setMode] = useState("dispatcher");
+  const [moreOpen, setMoreOpen] = useState(false);
   const cfg = getRegion(region);
 
   useEffect(() => {
@@ -65,11 +77,29 @@ export default function ExchangeApp() {
     const next = loadRegionPreference(queryRegion);
     setRegion(next);
     setState(loadExchangeState(next));
+    setMode(loadAppMode());
   }, [router.isReady, queryRegion]);
 
   useEffect(() => {
     if (state) saveExchangeState(state);
   }, [state]);
+
+  useEffect(() => {
+    let stop = () => {};
+    listenForDeepLinks((url) => {
+      const parsed = parseDeepLink(url);
+      const nextRegion = parsed.region || region;
+      if (parsed.region) {
+        saveRegionPreference(parsed.region);
+        setRegion(parsed.region);
+        setState(loadExchangeState(parsed.region));
+      }
+      router.push({ pathname: parsed.path, query: nextRegion ? { region: nextRegion } : {} });
+    }).then((unsub) => {
+      stop = unsub;
+    });
+    return () => stop();
+  }, [region, router]);
 
   function switchRegion(next) {
     saveRegionPreference(next);
@@ -81,7 +111,14 @@ export default function ExchangeApp() {
 
   function go(next) {
     setNotice("");
+    setMoreOpen(false);
     router.push({ pathname: `/exchange/${next}`, query: { region } });
+  }
+
+  function switchMode(next) {
+    saveAppMode(next);
+    setMode(next);
+    go(next === "driver" ? "driver-loads" : "dashboard");
   }
 
   async function runCommand(event) {
@@ -102,43 +139,68 @@ export default function ExchangeApp() {
       <Head>
         <title>{cfg.label} freight exchange | HaulSmart</title>
         <meta name="description" content={`AI-driven ${cfg.label} freight exchange with regional compliance, pricing and negotiation.`} />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
       </Head>
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>HAUL<span>SMART</span></Link>
+        <div className={styles.modeSwitch} role="group" aria-label="Workspace mode">
+          <button type="button" aria-pressed={mode === "dispatcher"} onClick={() => switchMode("dispatcher")}>Dispatcher</button>
+          <button type="button" aria-pressed={mode === "driver"} onClick={() => switchMode("driver")}>Driver</button>
+        </div>
         <div className={styles.region} role="group" aria-label="Region switcher">
           {REGION_IDS.map((id) => (
             <button key={id} type="button" aria-pressed={region === id} onClick={() => switchRegion(id)}>{REGIONS[id].shortLabel}</button>
           ))}
         </div>
-        <form className={styles.command} onSubmit={runCommand}>
-          <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder={cfg.laneHint} aria-label="Natural language search" />
-          <button className={styles.primary} type="submit">Search</button>
-        </form>
-        <Link href="/login" className={styles.ghost} style={{ textDecoration: "none", padding: "8px 12px" }}>Sign in</Link>
+        {mode === "dispatcher" && (
+          <form className={styles.command} onSubmit={runCommand}>
+            <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder={cfg.laneHint} aria-label="Natural language search" />
+            <button className={styles.primary} type="submit">Search</button>
+          </form>
+        )}
+        <Link href="/login" className={`${styles.ghost} ${styles.signIn}`}>Sign in</Link>
       </header>
       <div className={styles.layout}>
         <nav className={styles.nav} aria-label="Exchange workspace">
-          {VIEWS.map(([id, label]) => (
+          {(mode === "driver" ? VIEWS.filter(([id]) => id.startsWith("driver-") || id === "settings") : VIEWS.filter(([id]) => !id.startsWith("driver-"))).map(([id, label]) => (
             <button key={id} type="button" aria-current={view === id ? "page" : undefined} onClick={() => go(id)}>{label}</button>
           ))}
         </nav>
         <main className={styles.main}>
           <p className={styles.banner}>Interactive {cfg.label} workspace. Demo data stays available while you are signed out or before the v2 SQL migration is applied. Existing portal auth is unchanged.</p>
           {notice && <p className={noticeTone === "alert" ? styles.alert : styles.ok}>{notice}</p>}
-          {view === "dashboard" && <Dashboard state={state} setState={setState} cfg={cfg} />}
-          {view === "loads" && <Loads state={state} setState={setState} cfg={cfg} filters={filters} setFilters={setFilters} selected={selected} setSelectedId={setSelectedId} setNotice={setNotice} />}
-          {view === "create-freight" && <CreateFreight state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} intakeDraft={intakeDraft} />}
-          {view === "vehicles" && <Vehicles state={state} setState={setState} cfg={cfg} />}
-          {view === "orders" && <Orders state={state} cfg={cfg} />}
-          {view === "tracking" && <Tracking state={state} cfg={cfg} />}
-          {view === "fleet" && <Fleet state={state} cfg={cfg} />}
-          {view === "contractors" && <Contractors state={state} setState={setState} />}
-          {view === "messenger" && <Messenger state={state} setState={setState} cfg={cfg} selected={selected} />}
-          {view === "intake" && <Intake cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} setIntakeDraft={setIntakeDraft} go={go} />}
-          {view === "compliance" && <Compliance cfg={cfg} setState={setState} />}
-          {view === "settings" && <Settings state={state} setState={setState} cfg={cfg} />}
+          {mode === "dispatcher" && view === "dashboard" && <Dashboard state={state} setState={setState} cfg={cfg} />}
+          {mode === "dispatcher" && view === "loads" && <Loads state={state} setState={setState} cfg={cfg} filters={filters} setFilters={setFilters} selected={selected} setSelectedId={setSelectedId} setNotice={setNotice} />}
+          {mode === "dispatcher" && view === "create-freight" && <CreateFreight state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} intakeDraft={intakeDraft} />}
+          {mode === "dispatcher" && view === "vehicles" && <Vehicles state={state} setState={setState} cfg={cfg} />}
+          {mode === "dispatcher" && view === "orders" && <Orders state={state} setState={setState} cfg={cfg} />}
+          {mode === "dispatcher" && view === "tracking" && <Tracking state={state} setState={setState} cfg={cfg} />}
+          {mode === "dispatcher" && view === "fleet" && <Fleet state={state} cfg={cfg} />}
+          {mode === "dispatcher" && view === "contractors" && <Contractors state={state} setState={setState} />}
+          {mode === "dispatcher" && view === "messenger" && <Messenger state={state} setState={setState} cfg={cfg} selected={selected} />}
+          {mode === "dispatcher" && view === "intake" && <Intake cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} setIntakeDraft={setIntakeDraft} go={go} />}
+          {mode === "dispatcher" && view === "compliance" && <Compliance cfg={cfg} setState={setState} />}
+          {view === "settings" && <Settings state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
+          {(mode === "driver" || view.startsWith("driver-")) && view === "driver-loads" && <DriverLoads state={state} cfg={cfg} />}
+          {view === "driver-status" && <DriverStatus state={state} setState={setState} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
+          {view === "driver-gps" && <DriverGps state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
+          {view === "driver-docs" && <DriverDocs state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
+          {mode === "driver" && !view.startsWith("driver-") && view !== "settings" && <DriverLoads state={state} cfg={cfg} />}
         </main>
       </div>
+      <nav className={styles.bottomNav} aria-label="Mobile workspace">
+        {tabsForMode(mode).map(([id, label]) => (
+          <button key={id} type="button" aria-current={!moreOpen && view === id ? "page" : undefined} onClick={() => go(id)}>{label}</button>
+        ))}
+        {mode === "dispatcher" && <button type="button" aria-current={moreOpen ? "page" : undefined} aria-pressed={moreOpen} onClick={() => setMoreOpen(!moreOpen)}>More</button>}
+      </nav>
+      {moreOpen && mode === "dispatcher" && (
+        <div className={styles.moreSheet}>
+          {DISPATCHER_MORE.map(([id, label]) => (
+            <button key={id} type="button" className={styles.ghost} onClick={() => go(id)}>{label}</button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -214,7 +276,16 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
           <label className={styles.field}>Min rating<input type="number" min="1" max="5" value={filters.ratingMin || 1} onChange={(e) => setFilters({ ...filters, ratingMin: Number(e.target.value) })} /></label>
         </div>
         <p className={styles.muted}>Exclude origin/destination, radius, cabotage, LDM/{cfg.spaceUnit}, L×W×H, loading way, temperature, cleaning/IDTF, equipment ({cfg.equipment.join(", ")}), customs ({cfg.customs.join(", ")}), securing and certificates ({cfg.certificates.join(", ")}) are stored on each saved search.</p>
-        <table className={styles.table}>
+        <div className={styles.cardList}>
+          {rows.map((load) => (
+            <button key={load.id} type="button" className={styles.loadCard} aria-pressed={active?.id === load.id} onClick={() => setSelectedId(load.id)}>
+              <strong>{load.originCity} → {load.destCity}</strong>
+              <span>{load.originCountry} {load.originPostcode} → {load.destCountry} {load.destPostcode}</span>
+              <span>{formatMoney(load.price, load.currency, cfg.id)} · {load.vehicleSize}</span>
+            </button>
+          ))}
+        </div>
+        <table className={`${styles.table} ${styles.desktopOnly}`}>
           <thead><tr><th>Lane</th><th>Vehicle</th><th>Rate</th><th>Age</th></tr></thead>
           <tbody>
             {rows.map((load) => (
@@ -302,7 +373,15 @@ function IncomingOffers({ load, state, setState, cfg, setNotice }) {
                 });
                 setNotice(result.event.message);
               }}>Accept</button>
-              <button className={styles.ghost} type="button" onClick={() => setNotice(`Counter back drafted at ${Math.round(load.price)} ${load.currency}`)}>Counter back</button>
+              <button className={styles.ghost} type="button" onClick={() => {
+                const nextPrice = Math.round(load.price);
+                setState({
+                  ...state,
+                  counterOffers: state.counterOffers.map((o) => o.id === offer.id ? { ...o, status: "countered" } : o),
+                  threads: state.threads.map((t) => t.loadId === load.id ? { ...t, messages: [...t.messages, { id: `m-${Date.now()}`, from: "you", text: `Counter back at ${nextPrice} ${load.currency}.`, at: new Date().toISOString() }] } : t),
+                });
+                setNotice(`Counter back sent at ${nextPrice} ${load.currency}.`);
+              }}>Counter back</button>
               <button className={styles.danger} type="button" onClick={() => setState({ ...state, counterOffers: state.counterOffers.map((o) => o.id === offer.id ? { ...o, status: "declined" } : o) })}>Decline</button>
             </div>
           </article>
@@ -457,7 +536,7 @@ function Vehicles({ state, setState, cfg }) {
   );
 }
 
-function Orders({ state, cfg }) {
+function Orders({ state, setState, cfg }) {
   const [tab, setTab] = useState("sent");
   const rows = state.orders.filter((o) => tab === "archive" ? o.status === "invoiced" : (o.direction || "sent") === tab);
   return (
@@ -471,13 +550,23 @@ function Orders({ state, cfg }) {
           <p className={styles.muted}>Local {order.localTz} · user {order.userTz}</p>
           <p>Documents: {(order.documents || []).join(", ")}</p>
           <p>Milestones: {(order.milestones || []).join(" → ")}</p>
+          <DocumentCapture
+            label="Scan CMR / POD"
+            onCapture={(photo) => {
+              setState({
+                ...state,
+                orders: state.orders.map((row) => row.id === order.id ? { ...row, documents: [...(row.documents || []).filter((d) => d !== "POD pending"), `${photo.filename} POD`] } : row),
+                documents: [{ kind: "cmr-pod", filename: photo.filename, guidedFix: "Signed delivery note attached.", valid: true }, ...(state.documents || [])],
+              });
+            }}
+          />
         </article>
       ))}
     </section>
   );
 }
 
-function Tracking({ state, cfg }) {
+function Tracking({ state, setState, cfg }) {
   const [scope, setScope] = useState("all");
   const [mode, setMode] = useState("table");
   const rows = state.transports.filter((t) => scope === "all" || t.scope === scope);
@@ -490,7 +579,12 @@ function Tracking({ state, cfg }) {
         <button className={styles.chip} aria-pressed={mode === "map"} onClick={() => setMode("map")}>Map</button>
       </div>
       {mode === "map" ? <div className={styles.map}>{rows.map((t, i) => <span key={t.id} className={styles.pin} style={{ left: `${20 + i * 25}%`, top: `${30 + i * 10}%` }} title={t.vehicleReg} />)}</div>
-        : <table className={styles.table}><thead><tr><th>Vehicle</th><th>Driver</th><th>ETA</th><th>Next</th><th>Delay</th></tr></thead><tbody>{rows.map((t) => <tr key={t.id}><td>{t.vehicleReg}</td><td>{t.driver}</td><td>{t.eta}</td><td>{t.nextOp}</td><td>{t.delayMin} min {cfg.id === "us" ? "· ELD/HOS watch" : ""}</td></tr>)}</tbody></table>}
+        : <>
+          <div className={styles.cardList}>
+            {rows.map((t) => <article key={t.id} className={styles.card}><strong>{t.vehicleReg}</strong><p>{t.driver} · {t.status || t.nextOp}</p><p className={styles.muted}>ETA {t.eta} · {t.lat}, {t.lon}</p></article>)}
+          </div>
+          <table className={`${styles.table} ${styles.desktopOnly}`}><thead><tr><th>Vehicle</th><th>Driver</th><th>ETA</th><th>Next</th><th>Delay</th><th>GPS</th></tr></thead><tbody>{rows.map((t) => <tr key={t.id}><td>{t.vehicleReg}</td><td>{t.driver}</td><td>{t.eta}</td><td>{t.nextOp}</td><td>{t.delayMin} min {cfg.id === "us" ? "· ELD/HOS watch" : ""}</td><td>{t.lat}, {t.lon}</td></tr>)}</tbody></table>
+        </>}
     </section>
   );
 }
@@ -597,6 +691,12 @@ function Compliance({ cfg, setState }) {
   return (
     <section className={styles.card}>
       <h1>Compliance OCR · {cfg.label}</h1>
+      <DocumentCapture
+        label="Scan certificate"
+        onCapture={(photo) => {
+          setText((current) => `${current}\nScan attached: ${photo.filename}`);
+        }}
+      />
       <textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} />
       <button className={styles.primary} type="button" onClick={async () => {
         const remote = await api("compliance", { text, region: cfg.id });
@@ -609,8 +709,9 @@ function Compliance({ cfg, setState }) {
   );
 }
 
-function Settings({ state, setState, cfg }) {
+function Settings({ state, setState, cfg, setNotice, setNoticeTone }) {
   const settings = state.settings;
+  const prefs = normalizePushPrefs(state.notificationPrefs || DEFAULT_PUSH_PREFS);
   return (
     <section className={styles.card}>
       <h1>Exchange settings · {cfg.label}</h1>
@@ -623,6 +724,40 @@ function Settings({ state, setState, cfg }) {
       {Object.entries(settings.rateFloors || {}).map(([size, floor]) => (
         <p key={size}>{size}: {floor.amountPerDistance} {floor.unit}</p>
       ))}
+      <h2>Notification preferences</h2>
+      {[
+        ["matchingLoads", "New matching loads"],
+        ["counterOffers", "Incoming carrier counter-offers"],
+        ["acceptedOffers", "Accepted counter-offers"],
+        ["deliveryAlerts", "Delivery alerts"],
+      ].map(([key, label]) => (
+        <label key={key} className={styles.check}>
+          <input
+            type="checkbox"
+            checked={Boolean(prefs[key])}
+            onChange={(e) => setState({ ...state, notificationPrefs: { ...prefs, [key]: e.target.checked } })}
+          />
+          {label}
+        </label>
+      ))}
+      <button
+        className={styles.primary}
+        type="button"
+        onClick={async () => {
+          const registration = await registerPushNotifications();
+          if (!registration.token) {
+            setNoticeTone?.("alert");
+            setNotice?.(registration.permission === "denied" ? "Notifications permission was denied." : "Push registration is scaffolded until a device token is available.");
+            return;
+          }
+          const platform = nativePlatform() === "ios" || nativePlatform() === "android" ? nativePlatform() : "web";
+          const payload = await api("push-register", { token: registration.token, platform, prefs, region: cfg.id });
+          setNoticeTone?.(payload.ok ? "ok" : "alert");
+          setNotice?.(payload.ok ? "Device registered for exchange alerts." : (payload.errors || ["Push registration failed."]).join(" "));
+        }}
+      >
+        Enable push notifications
+      </button>
       <p className={styles.muted}>Floors are enforced in Create freight and on `/api/exchange/post-load`. Region preference is stored locally and in `hs_workspace_prefs.region` after migration.</p>
     </section>
   );

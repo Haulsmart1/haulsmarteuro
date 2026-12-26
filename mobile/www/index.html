@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101e35" />
+    <title>HaulSmart</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: Inter, Arial, sans-serif;
+        background: #101e35;
+        color: #e8eef6;
+        display: grid;
+        place-items: center;
+        padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
+      }
+      main { max-width: 420px; text-align: center; }
+      h1 { letter-spacing: -0.04em; font-size: 36px; margin: 0 0 8px; }
+      h1 span { color: #e52d42; }
+      p { color: #c5d4e8; line-height: 1.5; }
+      button, a.button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: 10px;
+        background: #e52d42;
+        color: #fff;
+        font: inherit;
+        font-weight: 700;
+        text-decoration: none;
+        margin-top: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>HAUL<span>SMART</span></h1>
+      <p id="status">Connecting to the freight exchange…</p>
+      <button type="button" id="retry">Retry</button>
+      <p><a class="button" href="https://www.haulsmart-europe.com/exchange/">Open exchange</a></p>
+    </main>
+    <script>
+      const PRODUCTION = "https://www.haulsmart-europe.com/exchange/";
+      const status = document.getElementById("status");
+      async function connect() {
+        status.textContent = navigator.onLine
+          ? "You are offline or the exchange could not be reached. Check your connection and retry."
+          : "No network connection. HaulSmart will reopen the exchange when you are back online.";
+      }
+      document.getElementById("retry").addEventListener("click", () => {
+        window.location.href = PRODUCTION;
+      });
+      window.addEventListener("online", () => {
+        window.location.href = PRODUCTION;
+      });
+      connect();
+    </script>
+  </body>
+</html>
