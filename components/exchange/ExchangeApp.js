@@ -8,13 +8,21 @@ import { loadExchangeState, loadRegionPreference, saveExchangeState, saveRegionP
 import { parseSearchQuery } from "@/lib/exchange/searchParser.js";
 import { parseFreightIntake } from "@/lib/exchange/intakeParser.js";
 import { evaluatePostingGuard } from "@/lib/exchange/postingGuard.js";
-import { suggestMarketRate, rateBreakdown } from "@/lib/exchange/pricing.js";
+import { suggestMarketRate } from "@/lib/exchange/pricing.js";
 import { rankCarriers, rankBackhauls } from "@/lib/exchange/matching.js";
 import { calculateLiability } from "@/lib/exchange/liability.js";
 import { estimateRoute, routeDistanceKm } from "@/lib/exchange/geo.js";
 import { parseComplianceDocument } from "@/lib/exchange/compliance.js";
 import { draftNegotiationReply, translateText } from "@/lib/exchange/negotiation.js";
-import { validateCounterOffer, acceptCounterOffer } from "@/lib/exchange/counterOffer.js";
+import { validateCounterOffer, acceptCounterOffer, acceptLoad } from "@/lib/exchange/counterOffer.js";
+import { ADR_CLASSES, PROPULSION_TYPES, catalogForRegion, catalogLabel, getPropulsion } from "@/lib/exchange/catalog.js";
+import { calculateFuelSurcharge } from "@/lib/exchange/fuelSurcharge.js";
+import { specialistCounterOfferPreset } from "@/lib/exchange/pricing.js";
+import { evaluateCarrierQualification, complianceForRegion, normalizeQualifications } from "@/lib/exchange/qualification.js";
+import { summarizeRateInclusions, validateRateInclusions } from "@/lib/exchange/rateInclusions.js";
+import FuelSurchargeTracker from "@/components/exchange/FuelSurchargeTracker.js";
+import RateInclusionsFields from "@/components/exchange/RateInclusionsFields.js";
+import QualificationLock from "@/components/exchange/QualificationLock.js";
 import { convertDistance, formatMoney, kmToMiles, round } from "@/lib/exchange/units.js";
 import { parseAdr, verifyAdrCompliance } from "@/lib/exchange/adr.js";
 import { loadAppMode, saveAppMode } from "@/lib/exchange/store.js";
@@ -214,6 +222,7 @@ export default function ExchangeApp() {
         <main className={styles.main}><p style={{ padding: 24 }}>Checking prepaid access…</p></main>
       ) : !unlocked ? (
         <main className={styles.main}>
+          <FuelSurchargeTracker cfg={cfg} compact />
           <PaywallGate billing={billing} token={token} />
         </main>
       ) : (
@@ -233,7 +242,7 @@ export default function ExchangeApp() {
           </p>
           {notice && <p className={noticeTone === "alert" ? styles.alert : styles.ok}>{notice}</p>}
           {mode === "dispatcher" && view === "dashboard" && <Dashboard state={state} setState={setState} cfg={cfg} />}
-          {mode === "dispatcher" && view === "loads" && <Loads state={state} setState={setState} cfg={cfg} filters={filters} setFilters={setFilters} selected={selected} setSelectedId={setSelectedId} setNotice={setNotice} token={token} />}
+          {mode === "dispatcher" && view === "loads" && <Loads state={state} setState={setState} cfg={cfg} filters={filters} setFilters={setFilters} selected={selected} setSelectedId={setSelectedId} setNotice={setNotice} setNoticeTone={setNoticeTone} token={token} />}
           {mode === "dispatcher" && view === "create-freight" && <CreateFreight state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} intakeDraft={intakeDraft} token={token} />}
           {mode === "dispatcher" && view === "vehicles" && <Vehicles state={state} setState={setState} cfg={cfg} />}
           {mode === "dispatcher" && view === "orders" && <Orders state={state} setState={setState} cfg={cfg} />}
@@ -291,6 +300,7 @@ function Dashboard({ state, setState, cfg }) {
           <button key={key} type="button" className={styles.chip} aria-pressed={widgets[key]} onClick={() => setState({ ...state, widgets: { ...widgets, [key]: !widgets[key] } })}>{({ agedOffers: "Active offers", fx: "FX", ratings: "Ratings", unrated: "Unrated", schedule: "Schedule", topCarriers: "Top carriers", liability: "Liability" })[key] || key}</button>
         ))}
       </div>
+      <FuelSurchargeTracker cfg={cfg} />
       <div className={styles.grid}>
         {widgets.agedOffers && <article className={styles.card}><h2>Active offers</h2><p>&lt;1h: {aged.lt1}</p><p>1–4h: {aged.mid}</p><p>&gt;4h: {aged.gt4}</p></article>}
         {widgets.fx && <article className={styles.card}><h2>FX / units</h2><p>{cfg.currencies.join(" · ")}</p><p>{cfg.distanceUnits.join(" / ")} · {cfg.weightUnit} · {cfg.pallet.name}</p></article>}
@@ -304,7 +314,7 @@ function Dashboard({ state, setState, cfg }) {
   );
 }
 
-function Loads({ state, setState, cfg, filters, setFilters, selected, setSelectedId, setNotice, token }) {
+function Loads({ state, setState, cfg, filters, setFilters, selected, setSelectedId, setNotice, setNoticeTone, token }) {
   const [tab, setTab] = useState("search-1");
   const [tabs, setTabs] = useState(["search-1"]);
   const [watchOnly, setWatchOnly] = useState(false);
@@ -318,13 +328,16 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
     if (filters.destination?.city && load.destCity !== filters.destination.city) return false;
     if (filters.bodyType && load.bodyType !== filters.bodyType) return false;
     if (filters.vehicleSize && load.vehicleSize !== filters.vehicleSize) return false;
+    if (filters.propulsion && load.propulsion !== filters.propulsion) return false;
+    if (filters.adrClass && String(load.adrClass || "") !== String(filters.adrClass) && String(load.adrClass || "").split(".")[0] !== String(filters.adrClass).split(".")[0]) return false;
     if (filters.adr && !load.adr) return false;
     if (filters.weightT && load.weightT > filters.weightT + 8) return false;
     return true;
   });
   const active = rows.find((load) => load.id === selected?.id) || rows[0] || null;
   const matches = active ? rankCarriers(active, state.carriers) : [];
-  const market = active ? suggestMarketRate({ region: cfg.id, distanceKm: active.distanceKm, vehicleSize: active.vehicleSize, adr: active.adr, reefer: String(active.bodyType).includes("reefer"), weightT: active.weightT }) : null;
+  const market = active ? suggestMarketRate({ region: cfg.id, distanceKm: active.distanceKm, vehicleSize: active.vehicleSize, propulsion: active.propulsion, bodyType: active.bodyType, equipment: active.equipment, adr: active.adr, adrClass: active.adrClass, reefer: String(active.bodyType).includes("reefer"), weightT: active.weightT, crossBorder: active.originCountry !== active.destCountry }) : null;
+  const qualification = active ? evaluateCarrierQualification(active, state.carrierQualifications) : null;
   return (
     <div className={styles.split}>
       <section>
@@ -338,7 +351,9 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
           <label className={styles.field}>Origin<input value={filters.origin?.postcode || ""} onChange={(e) => setFilters({ ...filters, origin: { ...(filters.origin || {}), postcode: e.target.value } })} /></label>
           <label className={styles.field}>Destination<input value={filters.destination?.postcode || ""} onChange={(e) => setFilters({ ...filters, destination: { ...(filters.destination || {}), postcode: e.target.value } })} /></label>
           <label className={styles.field}>Vehicle<select value={filters.vehicleSize || ""} onChange={(e) => setFilters({ ...filters, vehicleSize: e.target.value })}><option value="">Any</option>{cfg.vehicleSizes.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
-          <label className={styles.field}>Body<select value={filters.bodyType || ""} onChange={(e) => setFilters({ ...filters, bodyType: e.target.value })}><option value="">Any</option>{cfg.bodyTypes.map((v) => <option key={v}>{v}</option>)}</select></label>
+          <label className={styles.field}>Body / equipment<select className={styles.catalogSelect} value={filters.bodyType || ""} onChange={(e) => setFilters({ ...filters, bodyType: e.target.value })}><option value="">Any</option>{catalogForRegion(cfg.id).filter((item) => item.kind === "body").map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
+          <label className={styles.field}>Propulsion<select value={filters.propulsion || ""} onChange={(e) => setFilters({ ...filters, propulsion: e.target.value })}><option value="">Any</option>{PROPULSION_TYPES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+          <label className={styles.field}>ADR / DG class<select value={filters.adrClass || ""} onChange={(e) => setFilters({ ...filters, adrClass: e.target.value, adr: Boolean(e.target.value) })}><option value="">Any</option>{ADR_CLASSES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
           <label className={styles.field}>Min rating<input type="number" min="1" max="5" value={filters.ratingMin || 1} onChange={(e) => setFilters({ ...filters, ratingMin: Number(e.target.value) })} /></label>
         </div>
         <p className={styles.muted}>Exclude origin/destination, radius, cabotage, LDM/{cfg.spaceUnit}, L×W×H, loading way, temperature, cleaning/IDTF, equipment ({cfg.equipment.join(", ")}), customs ({cfg.customs.join(", ")}), securing and certificates ({cfg.certificates.join(", ")}) are stored on each saved search.</p>
@@ -347,7 +362,12 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
             <button key={load.id} type="button" className={styles.loadCard} aria-pressed={active?.id === load.id} onClick={() => setSelectedId(load.id)}>
               <strong>{load.originCity} → {load.destCity}</strong>
               <span>{load.originCountry} {load.originPostcode} → {load.destCountry} {load.destPostcode}</span>
-              <span>{formatMoney(load.price, load.currency, cfg.id)} · {load.vehicleSize}</span>
+              <span>{formatMoney(load.price, load.currency, cfg.id)} · {load.vehicleSize} · {catalogLabel(load.bodyType)}</span>
+              <span className={styles.row}>
+                {getPropulsion(load.propulsion).green && <span className={styles.greenBadge}>{getPropulsion(load.propulsion).shortLabel}</span>}
+                {load.co2SavedKg > 0 && <span className={styles.co2Pill}>CO₂ −{load.co2SavedKg} kg</span>}
+                {(load.adrClass === "1" || String(load.adrClass || "").startsWith("1.") || load.adrClass === "7") && <span className={styles.highSecBadge}>High-security DG</span>}
+              </span>
             </button>
           ))}
         </div>
@@ -357,8 +377,8 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
             {rows.map((load) => (
               <tr key={load.id} onClick={() => setSelectedId(load.id)} style={{ cursor: "pointer", background: active?.id === load.id ? "#eef4ff" : "transparent" }}>
                 <td>{load.originCountry} {load.originPostcode} → {load.destCountry} {load.destPostcode}<br /><span className={styles.muted}>{load.originCity} → {load.destCity}</span></td>
-                <td>{load.vehicleSize} · {load.bodyType} · {cfg.id === "us" ? `${Math.round((load.weightT || 0) * 2204.62)} lb` : `${load.weightT}${cfg.weightUnit}`}{load.adr ? ` · ${cfg.dgScheme}` : ""}</td>
-                <td>{formatMoney(load.price, load.currency, cfg.id)}<br /><span className={styles.muted}>{unit === "mi" ? `${round(kmToMiles(load.distanceKm), 0)} mi` : `${load.distanceKm} km`}</span></td>
+                <td>{load.vehicleSize} · {catalogLabel(load.bodyType)} · {getPropulsion(load.propulsion).shortLabel} · {cfg.id === "us" ? `${Math.round((load.weightT || 0) * 2204.62)} lb` : `${load.weightT}${cfg.weightUnit}`}{load.adr ? ` · ${cfg.dgScheme} ${load.adrClass || ""}` : ""}</td>
+                <td>{formatMoney(load.price, load.currency, cfg.id)}<br /><span className={styles.muted}>Base {formatMoney(load.baseRate || load.price, load.currency, cfg.id)} + FSC {formatMoney(load.fuelSurchargeAmount || 0, load.currency, cfg.id)}</span></td>
                 <td>{load.allowCounterOffers ? "Negotiable" : "Fixed"}</td>
               </tr>
             ))}
@@ -370,9 +390,15 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
           <h2>{active.id}</h2>
           <p>{active.originCity} → {active.destCity}</p>
           <p>{formatMoney(active.price, active.currency, cfg.id)} · AI fair {formatMoney(market.haulage, market.currency, cfg.id)}</p>
+          <p className={styles.rateBreakdown}>Base haulage {formatMoney(active.baseRate || market.baseRate, active.currency, cfg.id)} + Fuel surcharge {formatMoney(active.fuelSurchargeAmount || market.fuelSurcharge, active.currency, cfg.id)} = All-in {formatMoney(active.allInRate || active.price, active.currency, cfg.id)}</p>
+          {market.specialistSupplement.items.length > 0 && <p>Specialist Equipment / ADR Supplement range: {market.specialistSupplement.minTotal}–{market.specialistSupplement.maxTotal} {market.currency}. {market.specialistSupplement.explanation}</p>}
+          {market.specialistSupplement.highSecurity && <p className={styles.highSecBadge}>Specialist High-Security / Bespoke Quote league</p>}
+          {active.co2SavedKg > 0 && <p className={styles.co2Pill}>CO₂ saved {active.co2SavedKg} kg · {getPropulsion(active.propulsion).label}</p>}
           <p className={styles.muted}>{market.explanation}</p>
+          <QualificationLock result={qualification} />
           <h3>AI carrier match</h3>
           {matches.map((c) => <p key={c.id}>{c.name} · {c.score} · {c.deadheadKm} km deadhead<br /><span className={styles.muted}>{c.explanation}</span></p>)}
+          <AcceptLoadForm load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} token={token} />
           <CounterOfferForm load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} token={token} />
           <IncomingOffers load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} />
         </>}
@@ -386,30 +412,72 @@ function CounterOfferForm({ load, state, setState, cfg, setNotice, token }) {
   const [price, setPrice] = useState(load.price);
   const [mode, setMode] = useState("haulage");
   const [note, setNote] = useState("");
+  const [inclusions, setInclusions] = useState({ allInclusive: null });
+  const qualification = evaluateCarrierQualification(load, state.carrierQualifications);
+  const preset = specialistCounterOfferPreset(load);
   if (!load.allowCounterOffers) return <p>Counter-offers are disabled on this load.</p>;
-  const preview = validateCounterOffer({ price: Number(price), currency: load.currency, priceMode: mode, trustScore: 80, validUntil: "2026-12-28T12:00:00Z" }, load);
+  const preview = validateCounterOffer({ price: Number(price), currency: load.currency, priceMode: mode, trustScore: 80, validUntil: "2026-12-28T12:00:00Z", rateInclusions: inclusions.allInclusive == null ? undefined : inclusions }, load, { requireInclusions: false, qualifications: state.carrierQualifications });
   return (
     <form className={styles.card} onSubmit={async (e) => {
       e.preventDefault();
-      const offer = { id: `CO-${Date.now()}`, loadId: load.id, carrierId: "self", carrierName: "You", trustScore: 80, price: Number(price), currency: load.currency, priceMode: mode, note, validUntil: new Date(Date.now() + 6 * 3600000).toISOString(), status: "open", direction: "outgoing", region: cfg.id };
-      const check = validateCounterOffer(offer, load);
+      if (!qualification.ok) { setNotice(qualification.reasons.map((reason) => reason.message).join(" ")); return; }
+      const inclusionsCheck = validateRateInclusions(inclusions.allInclusive == null ? null : inclusions, load);
+      if (!inclusionsCheck.ok) { setNotice(inclusionsCheck.error); return; }
+      const offer = { id: `CO-${Date.now()}`, loadId: load.id, carrierId: "self", carrierName: "You", trustScore: 80, price: Number(price), currency: load.currency, priceMode: mode, note, validUntil: new Date(Date.now() + 6 * 3600000).toISOString(), status: "open", direction: "outgoing", region: cfg.id, rateInclusions: inclusionsCheck.inclusions, qualifications: state.carrierQualifications };
+      const check = validateCounterOffer(offer, load, { qualifications: state.carrierQualifications, requireQualification: true });
       if (!check.ok) { setNotice(check.errors.join(" ")); return; }
-      const remote = await api("counter-offer", { offer, load, region: cfg.id }, token);
+      const remote = await api("counter-offer", { offer, load, region: cfg.id, carrierQualifications: state.carrierQualifications }, token);
       if (remote?.httpStatus === 402) { setNotice(remote.error || "Prepaid access is required before bidding."); return; }
+      if (remote?.httpStatus === 403) { setNotice(remote.error || "Qualification required before bidding."); return; }
+      if (remote?.httpStatus === 400) { setNotice(remote.error || "Rate inclusions declaration required."); return; }
       const thread = state.threads[0];
       setState({
         ...state,
         counterOffers: [offer, ...state.counterOffers],
-        threads: state.threads.map((t) => t.id === thread.id ? { ...t, messages: [...t.messages, { id: `m-${Date.now()}`, from: "system", text: `Counter-offer ${offer.price} ${offer.currency} submitted.`, at: new Date().toISOString() }] } : t),
+        threads: state.threads.map((t) => t.id === thread.id ? { ...t, messages: [...t.messages, { id: `m-${Date.now()}`, from: "system", text: `Counter-offer ${offer.price} ${offer.currency} submitted. ${inclusionsCheck.summary}`, at: new Date().toISOString() }] } : t),
       });
       setNotice("Counter-offer submitted.");
     }}>
       <h3>Submit counter-offer</h3>
+      <QualificationLock result={qualification} />
       <label className={styles.field}>Price / rate<input type="number" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
       <label className={styles.field}>Mode<select value={mode} onChange={(e) => setMode(e.target.value)}><option value="haulage">Total</option><option value="per-km">Per km</option><option value="per-mile">Per mile</option></select></label>
       <label className={styles.field}>Vehicle / DG note<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
-      <p className={styles.muted}>{preview.rates.eurPerKm} €/km · {preview.rates.gbpPerMile} £/mile · {preview.rates.usdPerMile} $/mile vs AI {preview.market.ratePerDistance}</p>
-      <button className={styles.primary} type="submit">Send counter-offer</button>
+      {(preset.specialistSupplement > 0 || preset.highSecurity) && (
+        <button className={styles.ghost} type="button" onClick={() => setPrice(preset.price)}>{preset.label} · {preset.price} {preset.currency}</button>
+      )}
+      <RateInclusionsFields value={inclusions} onChange={setInclusions} load={load} />
+      <p className={styles.muted}>{preview.rates.eurPerKm} €/km · {preview.rates.gbpPerMile} £/mile · {preview.rates.usdPerMile} $/mile vs AI {preview.market.ratePerDistance}. Basic mileage floor stays the regional minimum; specialist kit is a counter-offer range, not a locked price.</p>
+      <button className={styles.primary} type="submit" disabled={!qualification.ok}>Send counter-offer</button>
+    </form>
+  );
+}
+
+function AcceptLoadForm({ load, state, setState, cfg, setNotice, token }) {
+  const [inclusions, setInclusions] = useState({ allInclusive: null });
+  const qualification = evaluateCarrierQualification(load, state.carrierQualifications);
+  return (
+    <form className={styles.card} onSubmit={async (e) => {
+      e.preventDefault();
+      if (!qualification.ok) { setNotice(qualification.reasons.map((reason) => reason.message).join(" ")); return; }
+      const inclusionsCheck = validateRateInclusions(inclusions.allInclusive == null ? null : inclusions, load);
+      if (!inclusionsCheck.ok) { setNotice(inclusionsCheck.error); return; }
+      const remote = await api("accept-load", { load, acceptance: { rateInclusions: inclusionsCheck.inclusions, price: load.price, currency: load.currency }, carrierQualifications: state.carrierQualifications, region: cfg.id }, token);
+      if (remote?.httpStatus === 402) { setNotice(remote.error || "Prepaid access is required before accepting a load."); return; }
+      if (remote?.httpStatus === 403 || remote?.httpStatus === 400) { setNotice(remote.error); return; }
+      const accepted = acceptLoad(load, { rateInclusions: inclusionsCheck.inclusions, qualifications: state.carrierQualifications, price: load.price, currency: load.currency });
+      if (!accepted.ok) { setNotice(accepted.errors.join(" ")); return; }
+      setState({
+        ...state,
+        orders: [{ ...accepted.order, direction: "received", documents: ["Rate confirmation"], localTz: cfg.id === "us" ? "America/Chicago" : "Europe/London", userTz: "Europe/London" }, ...state.orders],
+        loads: state.loads.map((item) => item.id === load.id ? { ...item, status: "awarded" } : item),
+      });
+      setNotice(`Load accepted. ${accepted.order.inclusionsSummary}`);
+    }}>
+      <h3>Accept posted load</h3>
+      <QualificationLock result={qualification} />
+      <RateInclusionsFields value={inclusions} onChange={setInclusions} load={load} />
+      <button className={styles.primary} type="submit" disabled={!qualification.ok}>Accept load</button>
     </form>
   );
 }
@@ -419,7 +487,7 @@ function IncomingOffers({ load, state, setState, cfg, setNotice }) {
   const outgoing = state.counterOffers.filter((o) => o.loadId === load.id && o.status === "open" && o.direction === "outgoing");
   return (
     <div>
-      {outgoing.map((offer) => <p key={offer.id} className={styles.muted}>Your counter-offer: {offer.price} {offer.currency} · valid until {offer.validUntil}</p>)}
+      {outgoing.map((offer) => <p key={offer.id} className={styles.muted}>Your counter-offer: {offer.price} {offer.currency} · {summarizeRateInclusions(offer.rateInclusions, load)} · valid until {offer.validUntil}</p>)}
       <h3>Incoming counter-offers</h3>
       {offers.map((offer) => {
         const check = validateCounterOffer(offer, load);
@@ -427,10 +495,11 @@ function IncomingOffers({ load, state, setState, cfg, setNotice }) {
           <article key={offer.id} className={styles.card}>
             <p>{offer.carrierName} · trust {offer.trustScore}</p>
             <p>{formatMoney(offer.price, offer.currency, cfg.id)} · {check.deltaPct}% vs posted · AI {check.recommendation}</p>
+            <p>{summarizeRateInclusions(offer.rateInclusions, load)}</p>
             <p className={styles.muted}>{check.rates.eurPerKm} €/km · {check.rates.gbpPerMile} £/mile · valid until {offer.validUntil}</p>
             <div className={styles.row}>
               <button className={styles.primary} type="button" onClick={() => {
-                const result = acceptCounterOffer(load, offer);
+                const result = acceptCounterOffer(load, offer, { qualifications: state.carrierQualifications });
                 if (!result.ok) { setNotice(result.errors.join(" ")); return; }
                 setState({
                   ...state,
@@ -466,6 +535,9 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
     destination: cfg.id === "us" ? "Chicago" : cfg.id === "au" ? "Melbourne" : cfg.id === "asia" ? "Kuala Lumpur" : "Warsaw",
     vehicleSize: cfg.vehicleSizes[0].id,
     bodyType: cfg.bodyTypes[0],
+    propulsion: "diesel",
+    adrClass: "",
+    equipment: [],
     price: 0,
     currency: cfg.defaultCurrency,
     weightT: 12,
@@ -484,7 +556,9 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
       destination: intakeDraft.stops?.at(-1)?.city || current.destination,
       vehicleSize: intakeDraft.vehicleSize || current.vehicleSize,
       bodyType: intakeDraft.bodyType || current.bodyType,
-      price: intakeDraft.suggestedRate?.haulage || current.price,
+      propulsion: intakeDraft.propulsion || current.propulsion,
+      adrClass: intakeDraft.adrClass || current.adrClass,
+      price: intakeDraft.suggestedRate?.allInRate || intakeDraft.suggestedRate?.haulage || current.price,
       weightT: intakeDraft.loads?.[0]?.weightT || current.weightT,
       un: intakeDraft.adr?.unNumber || current.un,
       paymentDays: intakeDraft.paymentDeadlineDays || current.paymentDays,
@@ -493,9 +567,10 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
   }, [intakeDraft]);
   const distanceKm = routeDistanceKm([{ city: form.origin }, { city: form.destination }]) || 0;
   const shownDistance = unit === "mi" ? round(kmToMiles(distanceKm), 1) : distanceKm;
-  const market = suggestMarketRate({ region: cfg.id, distanceKm: distanceKm || 100, vehicleSize: form.vehicleSize, adr: Boolean(form.un), weightT: form.weightT });
-  const guard = evaluatePostingGuard({ ...form, region: cfg.id, distanceKm, price: Number(form.price) }, state.settings);
-  const adr = parseAdr(form.un);
+  const adr = parseAdr(`${form.un} ${form.adrClass ? `class ${form.adrClass}` : ""}`);
+  const market = suggestMarketRate({ region: cfg.id, distanceKm: distanceKm || 100, vehicleSize: form.vehicleSize, propulsion: form.propulsion, bodyType: form.bodyType, equipment: form.equipment, adr: adr.isAdr || Boolean(form.adrClass), adrClass: form.adrClass || adr.classId, weightT: form.weightT });
+  const fsc = calculateFuelSurcharge({ region: cfg.id, vehicleSize: form.vehicleSize, propulsion: form.propulsion, distanceKm: distanceKm || 100, baseRate: Number(form.price) || market.baseRate, currency: form.currency });
+  const guard = evaluatePostingGuard({ ...form, region: cfg.id, distanceKm, price: Number(form.price), adr: adr.isAdr, adrClass: form.adrClass || adr.classId }, state.settings);
   const adrCheck = verifyAdrCompliance(adr);
   return (
     <form className={styles.card} onSubmit={async (e) => {
@@ -535,11 +610,19 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
         destPostcode: from.destination?.postcode || "",
         vehicleSize: form.vehicleSize,
         bodyType: form.bodyType,
+        propulsion: form.propulsion,
+        equipment: form.equipment,
         weightT: Number(form.weightT),
         distanceKm,
         price: payload.price,
+        baseRate: market.baseRate,
+        fuelSurchargeAmount: fsc.surchargeTotal,
+        fuelSurchargePct: fsc.fscPercent,
+        co2SavedKg: fsc.co2SavedKg,
+        allInRate: payload.price,
         currency: form.currency,
-        adr: adr.isAdr,
+        adr: adr.isAdr || Boolean(form.adrClass),
+        adrClass: form.adrClass || adr.classId,
         freightType: "FTL",
         negotiable: form.negotiable,
         allowCounterOffers: form.allowCounterOffers,
@@ -555,22 +638,30 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
     }}>
       <h1>Create freight · {cfg.label}</h1>
       <div className={styles.row}>
-        <button type="button" className={styles.chip} onClick={() => setForm({ ...form, template: "repeat-lane", price: market.haulage })}>Use template</button>
+        <button type="button" className={styles.chip} onClick={() => setForm({ ...form, template: "repeat-lane", price: market.allInRate })}>Use template</button>
         {cfg.distanceUnits.map((u) => <button key={u} type="button" className={styles.chip} aria-pressed={unit === u} onClick={() => { setUnit(u); setState({ ...state, settings: { ...state.settings, distanceUnit: u } }); }}>{u}</button>)}
       </div>
       <div className={styles.filters}>
         <label className={styles.field}>Origin<input value={form.origin} onChange={(e) => setForm({ ...form, origin: e.target.value })} /></label>
         <label className={styles.field}>Destination<input value={form.destination} onChange={(e) => setForm({ ...form, destination: e.target.value })} /></label>
         <label className={styles.field}>Vehicle<select value={form.vehicleSize} onChange={(e) => setForm({ ...form, vehicleSize: e.target.value })}>{cfg.vehicleSizes.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
-        <label className={styles.field}>Body<select value={form.bodyType} onChange={(e) => setForm({ ...form, bodyType: e.target.value })}>{cfg.bodyTypes.map((v) => <option key={v}>{v}</option>)}</select></label>
-        <label className={styles.field}>Price<input type="number" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} placeholder={String(market.haulage)} /></label>
+        <label className={styles.field}>Body / trailer<select className={styles.catalogSelect} value={form.bodyType} onChange={(e) => setForm({ ...form, bodyType: e.target.value })}>{catalogForRegion(cfg.id).filter((item) => item.kind === "body").map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
+        <label className={styles.field}>Propulsion<select value={form.propulsion} onChange={(e) => setForm({ ...form, propulsion: e.target.value })}>{PROPULSION_TYPES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+        <label className={styles.field}>Equipment<select value={(form.equipment || [])[0] || ""} onChange={(e) => setForm({ ...form, equipment: e.target.value ? [e.target.value] : [] })}><option value="">None</option>{catalogForRegion(cfg.id).filter((item) => item.kind === "equipment").map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
+        <label className={styles.field}>Price<input type="number" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} placeholder={String(market.allInRate)} /></label>
         <label className={styles.field}>Currency<select value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>{cfg.currencies.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className={styles.field}>UN / DG<input value={form.un} onChange={(e) => setForm({ ...form, un: e.target.value })} placeholder={cfg.dgScheme} /></label>
+        <label className={styles.field}>ADR / DG class<select value={form.adrClass} onChange={(e) => setForm({ ...form, adrClass: e.target.value })}><option value="">None</option>{ADR_CLASSES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
         <label className={styles.field}>Payment days<input type="number" value={form.paymentDays} onChange={(e) => setForm({ ...form, paymentDays: Number(e.target.value) })} /></label>
       </div>
-      <p>Route {shownDistance} {unit}. AI suggested {formatMoney(market.haulage, market.currency, cfg.id)} ({market.ratePerDistance}/{market.distanceUnit}). Floor minimum {guard.minPrice} {guard.currency}. Live {guard.liveRate}.</p>
+      <p>Route {shownDistance} {unit}. AI suggested all-in {formatMoney(market.allInRate, market.currency, cfg.id)} ({market.ratePerDistance}/{market.distanceUnit}). {guard.breakdown}. Live {guard.liveRate}.</p>
+      <p className={styles.rateBreakdown}>Base haulage {formatMoney(market.baseRate, market.currency, cfg.id)} + Fuel surcharge {formatMoney(market.fuelSurcharge, market.currency, cfg.id)} = All-in {formatMoney(market.allInRate, market.currency, cfg.id)}</p>
+      {getPropulsion(form.propulsion).green && <p className={styles.greenBadge}>{getPropulsion(form.propulsion).label} · Green Fleet floor +{Math.round((guard.greenFleetPremium || 0) * 100)}%</p>}
+      {market.co2SavedKg > 0 && <p className={styles.co2Pill}>CO₂ saved {market.co2SavedKg} kg</p>}
+      {market.specialistSupplement.items.length > 0 && <p>Specialist Equipment / ADR Supplement range: {market.specialistSupplement.minTotal}–{market.specialistSupplement.maxTotal} {market.currency}. {market.specialistSupplement.explanation}</p>}
+      {(form.adrClass === "7" || String(form.adrClass).startsWith("1")) && <p className={styles.highSecBadge}>Specialist High-Security / Bespoke Quote league — Class 1 Explosives or Class 7 Radioactive</p>}
       {guard.issues.map((issue) => <p key={issue.code} className={styles.alert}>{issue.message}</p>)}
-      {adr.isAdr && adrCheck.prompts.map((p) => <p key={p} className={styles.alert}>{p}</p>)}
+      {(adr.isAdr || form.adrClass) && adrCheck.prompts.map((p) => <p key={p} className={styles.alert}>{p}</p>)}
       <label className={styles.check}><input type="checkbox" checked={form.publicExchange} onChange={(e) => setForm({ ...form, publicExchange: e.target.checked })} /> Public exchange</label>
       <label className={styles.check}><input type="checkbox" checked={form.allowCounterOffers} onChange={(e) => setForm({ ...form, allowCounterOffers: e.target.checked })} /> Allow counter-offers</label>
       <label className={styles.check}><input type="checkbox" checked={form.negotiable} onChange={(e) => setForm({ ...form, negotiable: e.target.checked })} /> Negotiable</label>
@@ -582,7 +673,7 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
 
 function Vehicles({ state, setState, cfg }) {
   const [archive, setArchive] = useState(false);
-  const [draft, setDraft] = useState({ vehicleSize: cfg.vehicleSizes[0].id, bodyType: cfg.bodyTypes[0], originCity: "", destCity: "", ratePerDistance: 1.4 });
+  const [draft, setDraft] = useState({ vehicleSize: cfg.vehicleSizes[0].id, bodyType: cfg.bodyTypes[0], propulsion: "diesel", originCity: "", destCity: "", ratePerDistance: 1.4 });
   const rows = state.vehicleOffers.filter((v) => Boolean(v.archived) === archive);
   return (
     <section>
@@ -598,13 +689,15 @@ function Vehicles({ state, setState, cfg }) {
         <h2>Add vehicle offer</h2>
         <div className={styles.filters}>
           <label className={styles.field}>Size<select value={draft.vehicleSize} onChange={(e) => setDraft({ ...draft, vehicleSize: e.target.value })}>{cfg.vehicleSizes.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
+          <label className={styles.field}>Body / trailer<select value={draft.bodyType} onChange={(e) => setDraft({ ...draft, bodyType: e.target.value })}>{catalogForRegion(cfg.id).filter((item) => item.kind === "body").map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
+          <label className={styles.field}>Propulsion<select value={draft.propulsion} onChange={(e) => setDraft({ ...draft, propulsion: e.target.value })}>{PROPULSION_TYPES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
           <label className={styles.field}>From<input value={draft.originCity} onChange={(e) => setDraft({ ...draft, originCity: e.target.value })} /></label>
           <label className={styles.field}>To<input value={draft.destCity} onChange={(e) => setDraft({ ...draft, destCity: e.target.value })} /></label>
           <label className={styles.field}>Rate / {cfg.defaultDistanceUnit}<input type="number" value={draft.ratePerDistance} onChange={(e) => setDraft({ ...draft, ratePerDistance: Number(e.target.value) })} /></label>
         </div>
         <button className={styles.primary} type="submit">Publish vehicle</button>
       </form>
-      {rows.map((v) => <article key={v.id} className={styles.card}><strong>{v.vehicleSize}</strong> · {v.originCity} → {v.destCity} · {v.ratePerDistance} {v.currency}<div className={styles.muted}>Backhaul matches: {rankBackhauls(v, state.loads).slice(0, 2).map((l) => l.id).join(", ")}</div></article>)}
+      {rows.map((v) => <article key={v.id} className={styles.card}><strong>{v.vehicleSize}</strong> · {catalogLabel(v.bodyType)} · {getPropulsion(v.propulsion).shortLabel} · {v.originCity} → {v.destCity} · {v.ratePerDistance} {v.currency}<div className={styles.muted}>Backhaul matches: {rankBackhauls(v, state.loads).slice(0, 2).map((l) => l.id).join(", ")}</div></article>)}
     </section>
   );
 }
@@ -620,6 +713,7 @@ function Orders({ state, setState, cfg }) {
         <article key={order.id} className={styles.card}>
           <h2>{order.id}</h2>
           <p>{order.carrierName} · {order.status} · {formatMoney(order.price, order.currency, cfg.id)}</p>
+          {order.inclusionsSummary && <p>{order.inclusionsSummary}</p>}
           <p className={styles.muted}>Local {order.localTz} · user {order.userTz}</p>
           <p>Documents: {(order.documents || []).join(", ")}</p>
           <p>Milestones: {(order.milestones || []).join(" → ")}</p>
@@ -795,8 +889,42 @@ function Settings({ state, setState, cfg, setNotice, setNoticeTone }) {
       </div>
       <h2>Rate floors</h2>
       {Object.entries(settings.rateFloors || {}).map(([size, floor]) => (
-        <p key={size}>{size}: {floor.amountPerDistance} {floor.unit}</p>
+        <p key={size}>{size}: {floor.amountPerDistance} {floor.unit} basic haulage mileage floor</p>
       ))}
+      <h2>Green Fleet floor premiums</h2>
+      {Object.entries(settings.greenFleetPremiums || {}).map(([id, premium]) => (
+        <p key={id}>{getPropulsion(id).label}: +{Math.round(Number(premium) * 100)}% above the diesel floor</p>
+      ))}
+      <h2>Carrier qualification profile · {cfg.label}</h2>
+      <p className={styles.muted}>{complianceForRegion(cfg.id).hgv.label}. {complianceForRegion(cfg.id).international.label}. {complianceForRegion(cfg.id).adr.label}.</p>
+      {[
+        ["operator_licence", complianceForRegion(cfg.id).hgv.label],
+        ["international_operator_licence", complianceForRegion(cfg.id).international.label],
+        ["adr_class_1", complianceForRegion(cfg.id).adrClass1.label],
+        ["adr_class_7", complianceForRegion(cfg.id).adrClass7.label],
+      ].map(([key, label]) => (
+        <label key={key} className={styles.check}>
+          <input
+            type="checkbox"
+            checked={Boolean(state.carrierQualifications?.[key])}
+            onChange={(e) => setState({
+              ...state,
+              carrierQualifications: normalizeQualifications({
+                ...(state.carrierQualifications || {}),
+                [key]: e.target.checked,
+                van_only: key === "operator_licence" ? !e.target.checked : state.carrierQualifications?.van_only,
+              }),
+            })}
+          />
+          {label}
+        </label>
+      ))}
+      <label className={styles.field}>Verified ADR / HAZMAT classes (2-6, 8, 9)
+        <input
+          value={(state.carrierQualifications?.adr_classes || []).join(", ")}
+          onChange={(e) => setState({ ...state, carrierQualifications: normalizeQualifications({ ...(state.carrierQualifications || {}), adr_classes: e.target.value }) })}
+        />
+      </label>
       <h2>Notification preferences</h2>
       {[
         ["matchingLoads", "New matching loads"],

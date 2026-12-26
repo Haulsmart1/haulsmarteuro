@@ -5,7 +5,9 @@ import { rankCarriers, rankBackhauls } from "../../../lib/exchange/matching.js";
 import { parseComplianceDocument } from "../../../lib/exchange/compliance.js";
 import { draftNegotiationReply, translateText } from "../../../lib/exchange/negotiation.js";
 import { evaluatePostingGuard } from "../../../lib/exchange/postingGuard.js";
-import { validateCounterOffer, acceptCounterOffer } from "../../../lib/exchange/counterOffer.js";
+import { validateCounterOffer, acceptCounterOffer, acceptLoad } from "../../../lib/exchange/counterOffer.js";
+import { evaluateCarrierQualification, qualificationResponse } from "../../../lib/exchange/qualification.js";
+import { inclusionsResponse, validateRateInclusions } from "../../../lib/exchange/rateInclusions.js";
 import { calculateLiability } from "../../../lib/exchange/liability.js";
 import { estimateRoute } from "../../../lib/exchange/geo.js";
 import { enhanceWithLlm } from "../../../lib/exchange/llm.js";
@@ -79,10 +81,36 @@ export default async function handler(req, res) {
       if (!posted.ok) return res.status(402).json({ error: posted.error, code: posted.code, payment_required: true });
       return res.status(200).json({ ok: true, guard, demo: true, load_credits: posted.load_credits, credit_deducted: posted.deducted });
     }
-    if (action === "counter-offer") {
-      const check = validateCounterOffer(body.offer || {}, body.load || {});
+    if (action === "counter-offer" || action === "accept-load") {
+      const load = body.load || {};
+      const offer = body.offer || body.acceptance || {};
+      const inclusions = validateRateInclusions(offer.rateInclusions || body.rateInclusions, load);
+      if (!inclusions.ok) return res.status(400).json(inclusionsResponse(inclusions));
+      const qualifications = req.billingGate?.account?.qualifications
+        || body.carrierQualifications
+        || body.qualifications
+        || offer.qualifications
+        || {};
+      const qualification = evaluateCarrierQualification({ ...load, region: load.region || region }, qualifications);
+      if (!qualification.ok) return res.status(403).json(qualificationResponse(qualification));
+      if (action === "accept-load") {
+        const accepted = acceptLoad({ ...load, region: load.region || region }, { ...offer, rateInclusions: inclusions.inclusions, qualifications });
+        if (!accepted.ok) return res.status(accepted.code === "QUALIFICATION_REQUIRED" ? 403 : 400).json(accepted);
+        return res.status(200).json(accepted);
+      }
+      const check = validateCounterOffer(
+        { ...offer, rateInclusions: inclusions.inclusions, qualifications },
+        { ...load, region: load.region || region },
+        { qualifications, requireInclusions: true, requireQualification: true },
+      );
       if (!check.ok) return res.status(422).json(check);
-      if (body.accept) return res.status(200).json(acceptCounterOffer(body.load || {}, body.offer || {}));
+      if (body.accept) {
+        return res.status(200).json(acceptCounterOffer(
+          { ...load, region: load.region || region },
+          { ...offer, rateInclusions: inclusions.inclusions },
+          { qualifications },
+        ));
+      }
       return res.status(200).json(check);
     }
     if (action === "liability") {
