@@ -23,6 +23,10 @@ import { listenForDeepLinks, nativePlatform, registerPushNotifications } from "@
 import { DEFAULT_PUSH_PREFS, normalizePushPrefs } from "@/lib/exchange/pushRegister.js";
 import DocumentCapture from "@/components/exchange/DocumentCapture.js";
 import { DriverDocs, DriverGps, DriverLoads, DriverStatus } from "@/components/exchange/DriverMode.js";
+import PaywallGate from "@/components/billing/PaywallGate.js";
+import { getSupabaseClient } from "@/lib/supabaseClient.js";
+import { canAccessExchange } from "@/lib/billing/paywall.js";
+import { REGION_DISPLAY } from "@/lib/billing/pricing.js";
 
 const VIEWS = [
   ["dashboard", "Dashboard"],
@@ -43,16 +47,32 @@ const VIEWS = [
   ["driver-docs", "CMR / POD"],
 ];
 
-async function api(action, body) {
+async function api(action, body, token) {
   try {
     const response = await fetch(`/api/exchange/${action}/`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    return { ...data, httpStatus: response.status };
+  } catch {
+    return null;
+  }
+}
+
+async function loadBilling(token) {
+  try {
+    const response = await fetch("/api/billing/status/", {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: "no-store",
     });
     return await response.json();
   } catch {
-    return null;
+    return { authenticated: false, billing_configured: false, onboarding_paid: false, load_credits: 0, subscribed_regions: [] };
   }
 }
 
@@ -70,6 +90,8 @@ export default function ExchangeApp() {
   const [intakeDraft, setIntakeDraft] = useState(null);
   const [mode, setMode] = useState("dispatcher");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [token, setToken] = useState("");
+  const [billing, setBilling] = useState(null);
   const cfg = getRegion(region);
 
   useEffect(() => {
@@ -79,6 +101,21 @@ export default function ExchangeApp() {
     setState(loadExchangeState(next));
     setMode(loadAppMode());
   }, [router.isReady, queryRegion]);
+
+  useEffect(() => {
+    let active = true;
+    async function refreshBilling() {
+      const client = getSupabaseClient();
+      const session = client ? await client.auth.getSession() : null;
+      const nextToken = session?.data?.session?.access_token || "";
+      const status = await loadBilling(nextToken);
+      if (!active) return;
+      setToken(nextToken);
+      setBilling(status);
+    }
+    refreshBilling();
+    return () => { active = false; };
+  }, [region]);
 
   useEffect(() => {
     if (state) saveExchangeState(state);
@@ -123,7 +160,12 @@ export default function ExchangeApp() {
 
   async function runCommand(event) {
     event.preventDefault();
-    const remote = await api("parse-search", { text: command, region });
+    const remote = await api("parse-search", { text: command, region }, token);
+    if (remote?.httpStatus === 402) {
+      setNoticeTone("alert");
+      setNotice(remote.error || "Prepaid access is required before searching the board.");
+      return;
+    }
     const parsed = remote?.raw ? remote : parseSearchQuery(command, undefined, region);
     setFilters(parsed);
     setNoticeTone("ok");
@@ -133,6 +175,13 @@ export default function ExchangeApp() {
 
   if (!state) return <div className={styles.shell}><p style={{ padding: 24 }}>Loading exchange…</p></div>;
   const selected = state.loads.find((load) => load.id === selectedId) || null;
+  const unlocked = Boolean(billing && canAccessExchange({
+    onboarding_paid: billing.onboarding_paid,
+    role: billing.role,
+    load_credits: billing.load_credits,
+    subscribed_regions: billing.subscribed_regions,
+    carrier_paid_until: billing.carrier_paid_until,
+  }, region, billing.subscriptions));
 
   return (
     <div className={styles.shell}>
@@ -152,14 +201,22 @@ export default function ExchangeApp() {
             <button key={id} type="button" aria-pressed={region === id} onClick={() => switchRegion(id)}>{REGIONS[id].shortLabel}</button>
           ))}
         </div>
-        {mode === "dispatcher" && (
+        {unlocked && mode === "dispatcher" && (
           <form className={styles.command} onSubmit={runCommand}>
             <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder={cfg.laneHint} aria-label="Natural language search" />
             <button className={styles.primary} type="submit">Search</button>
           </form>
         )}
+        <Link href="/billing" className={`${styles.ghost} ${styles.signIn}`}>Billing</Link>
         <Link href="/login" className={`${styles.ghost} ${styles.signIn}`}>Sign in</Link>
       </header>
+      {!billing ? (
+        <main className={styles.main}><p style={{ padding: 24 }}>Checking prepaid access…</p></main>
+      ) : !unlocked ? (
+        <main className={styles.main}>
+          <PaywallGate billing={billing} token={token} />
+        </main>
+      ) : (
       <div className={styles.layout}>
         <nav className={styles.nav} aria-label="Exchange workspace">
           {(mode === "driver" ? VIEWS.filter(([id]) => id.startsWith("driver-") || id === "settings") : VIEWS.filter(([id]) => !id.startsWith("driver-"))).map(([id, label]) => (
@@ -167,17 +224,23 @@ export default function ExchangeApp() {
           ))}
         </nav>
         <main className={styles.main}>
-          <p className={styles.banner}>Interactive {cfg.label} workspace. Demo data stays available while you are signed out or before the v2 SQL migration is applied. Existing portal auth is unchanged.</p>
+          <p className={styles.banner}>
+            Prepaid {billing.role || "account"} access is active for {cfg.label}.
+            {billing.role === "forwarder"
+              ? ` ${billing.load_credits} load credit${billing.load_credits === 1 ? "" : "s"} remaining.`
+              : ` ${billing.vehicle_count || 0} vehicle${billing.vehicle_count === 1 ? "" : "s"} · paid until ${billing.carrier_paid_until ? new Date(billing.carrier_paid_until).toLocaleDateString("en-GB") : "n/a"} · ${(billing.subscribed_regions || []).map((id) => REGION_DISPLAY[id]?.label || id).join(", ")}.`}
+            {" "}<Link href="/billing">Top up or renew</Link>
+          </p>
           {notice && <p className={noticeTone === "alert" ? styles.alert : styles.ok}>{notice}</p>}
           {mode === "dispatcher" && view === "dashboard" && <Dashboard state={state} setState={setState} cfg={cfg} />}
-          {mode === "dispatcher" && view === "loads" && <Loads state={state} setState={setState} cfg={cfg} filters={filters} setFilters={setFilters} selected={selected} setSelectedId={setSelectedId} setNotice={setNotice} />}
-          {mode === "dispatcher" && view === "create-freight" && <CreateFreight state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} intakeDraft={intakeDraft} />}
+          {mode === "dispatcher" && view === "loads" && <Loads state={state} setState={setState} cfg={cfg} filters={filters} setFilters={setFilters} selected={selected} setSelectedId={setSelectedId} setNotice={setNotice} token={token} />}
+          {mode === "dispatcher" && view === "create-freight" && <CreateFreight state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} intakeDraft={intakeDraft} token={token} />}
           {mode === "dispatcher" && view === "vehicles" && <Vehicles state={state} setState={setState} cfg={cfg} />}
           {mode === "dispatcher" && view === "orders" && <Orders state={state} setState={setState} cfg={cfg} />}
           {mode === "dispatcher" && view === "tracking" && <Tracking state={state} setState={setState} cfg={cfg} />}
           {mode === "dispatcher" && view === "fleet" && <Fleet state={state} cfg={cfg} />}
           {mode === "dispatcher" && view === "contractors" && <Contractors state={state} setState={setState} />}
-          {mode === "dispatcher" && view === "messenger" && <Messenger state={state} setState={setState} cfg={cfg} selected={selected} />}
+          {mode === "dispatcher" && view === "messenger" && <Messenger state={state} setState={setState} cfg={cfg} selected={selected} token={token} />}
           {mode === "dispatcher" && view === "intake" && <Intake cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} setIntakeDraft={setIntakeDraft} go={go} />}
           {mode === "dispatcher" && view === "compliance" && <Compliance cfg={cfg} setState={setState} />}
           {view === "settings" && <Settings state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
@@ -188,13 +251,16 @@ export default function ExchangeApp() {
           {mode === "driver" && !view.startsWith("driver-") && view !== "settings" && <DriverLoads state={state} cfg={cfg} />}
         </main>
       </div>
+      )}
+      {unlocked && (
       <nav className={styles.bottomNav} aria-label="Mobile workspace">
         {tabsForMode(mode).map(([id, label]) => (
           <button key={id} type="button" aria-current={!moreOpen && view === id ? "page" : undefined} onClick={() => go(id)}>{label}</button>
         ))}
         {mode === "dispatcher" && <button type="button" aria-current={moreOpen ? "page" : undefined} aria-pressed={moreOpen} onClick={() => setMoreOpen(!moreOpen)}>More</button>}
       </nav>
-      {moreOpen && mode === "dispatcher" && (
+      )}
+      {unlocked && moreOpen && mode === "dispatcher" && (
         <div className={styles.moreSheet}>
           {DISPATCHER_MORE.map(([id, label]) => (
             <button key={id} type="button" className={styles.ghost} onClick={() => go(id)}>{label}</button>
@@ -238,7 +304,7 @@ function Dashboard({ state, setState, cfg }) {
   );
 }
 
-function Loads({ state, setState, cfg, filters, setFilters, selected, setSelectedId, setNotice }) {
+function Loads({ state, setState, cfg, filters, setFilters, selected, setSelectedId, setNotice, token }) {
   const [tab, setTab] = useState("search-1");
   const [tabs, setTabs] = useState(["search-1"]);
   const [watchOnly, setWatchOnly] = useState(false);
@@ -307,7 +373,7 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
           <p className={styles.muted}>{market.explanation}</p>
           <h3>AI carrier match</h3>
           {matches.map((c) => <p key={c.id}>{c.name} · {c.score} · {c.deadheadKm} km deadhead<br /><span className={styles.muted}>{c.explanation}</span></p>)}
-          <CounterOfferForm load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} />
+          <CounterOfferForm load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} token={token} />
           <IncomingOffers load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} />
         </>}
         {!active && <p>No loads match this search.</p>}
@@ -316,18 +382,20 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
   );
 }
 
-function CounterOfferForm({ load, state, setState, cfg, setNotice }) {
+function CounterOfferForm({ load, state, setState, cfg, setNotice, token }) {
   const [price, setPrice] = useState(load.price);
   const [mode, setMode] = useState("haulage");
   const [note, setNote] = useState("");
   if (!load.allowCounterOffers) return <p>Counter-offers are disabled on this load.</p>;
   const preview = validateCounterOffer({ price: Number(price), currency: load.currency, priceMode: mode, trustScore: 80, validUntil: "2026-12-28T12:00:00Z" }, load);
   return (
-    <form className={styles.card} onSubmit={(e) => {
+    <form className={styles.card} onSubmit={async (e) => {
       e.preventDefault();
       const offer = { id: `CO-${Date.now()}`, loadId: load.id, carrierId: "self", carrierName: "You", trustScore: 80, price: Number(price), currency: load.currency, priceMode: mode, note, validUntil: new Date(Date.now() + 6 * 3600000).toISOString(), status: "open", direction: "outgoing", region: cfg.id };
       const check = validateCounterOffer(offer, load);
       if (!check.ok) { setNotice(check.errors.join(" ")); return; }
+      const remote = await api("counter-offer", { offer, load, region: cfg.id }, token);
+      if (remote?.httpStatus === 402) { setNotice(remote.error || "Prepaid access is required before bidding."); return; }
       const thread = state.threads[0];
       setState({
         ...state,
@@ -391,7 +459,7 @@ function IncomingOffers({ load, state, setState, cfg, setNotice }) {
   );
 }
 
-function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeDraft }) {
+function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeDraft, token }) {
   const [unit, setUnit] = useState(state.settings.distanceUnit || cfg.defaultDistanceUnit);
   const [form, setForm] = useState({
     origin: cfg.id === "us" ? "Dallas" : cfg.id === "au" ? "Sydney" : cfg.id === "asia" ? "Singapore" : "Bassano del Grappa",
@@ -444,7 +512,12 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
         setNotice(local.issues.map((i) => i.message).join(" "));
         return;
       }
-      const remote = await api("post-load", payload);
+      const remote = await api("post-load", payload, token);
+      if (remote?.httpStatus === 402) {
+        setNoticeTone("alert");
+        setNotice(remote.error || "Prepaid access is required before posting a load.");
+        return;
+      }
       if (remote?.guard?.blocked) {
         setNoticeTone("alert");
         setNotice(remote.guard.issues.map((i) => i.message).join(" "));
@@ -627,7 +700,7 @@ function Contractors({ state, setState }) {
   );
 }
 
-function Messenger({ state, setState, cfg, selected }) {
+function Messenger({ state, setState, cfg, selected, token }) {
   const thread = state.threads[0];
   const [text, setText] = useState("");
   const [lang, setLang] = useState(cfg.languages[0]);
@@ -652,7 +725,7 @@ function Messenger({ state, setState, cfg, selected }) {
         <button className={styles.ghost} type="button" onClick={() => setText(draftNegotiationReply({ intent: "counter", amount: selected?.price, currency: selected?.currency, language: lang, loadRef: selected?.id }).text)}>Draft counter</button>
         <button className={styles.ghost} type="button" onClick={() => setText(draftNegotiationReply({ intent: "adr", language: lang, loadRef: selected?.id }).text)}>Ask compliance</button>
         <button className={styles.ghost} type="button" onClick={() => setText(translateText(thread.messages.at(-1)?.text || "", "en", lang).text)}>Translate last</button>
-        {selected && <CounterOfferForm load={selected} state={state} setState={setState} cfg={cfg} setNotice={() => {}} />}
+        {selected && <CounterOfferForm load={selected} state={state} setState={setState} cfg={cfg} setNotice={() => {}} token={token} />}
       </aside>
     </section>
   );

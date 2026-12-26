@@ -8,6 +8,7 @@ const ROUTES = [
   "/enquiry-terms/",
   "/uk-european-loads/",
   "/operations/enquiries/",
+  "/billing/",
   "/exchange/",
   "/exchange/dashboard/",
   "/exchange/loads/",

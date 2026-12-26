@@ -3,10 +3,10 @@
 .brand small { display:block; margin-top:2px; color:#69788a; font-size:9px; font-weight:700; letter-spacing:.2em; }
 .brandMark { display:grid; place-items:center; width:42px; height:42px; border-radius:12px; background:#d92334; color:#fff; font-size:23px; font-weight:800; }
 .nav { display:flex; align-items:center; gap:24px; }
-.navLink { color:#34445a; font-size:14px; font-weight:700; text-decoration:none; }
-.navLink:hover,.footerLinks a:hover { color:#c51f30; }
-.navButton { display:inline-flex; align-items:center; justify-content:center; min-height:46px; padding:0 20px; border-radius:9px; background:#d92334; color:#fff; font-size:14px; font-weight:800; text-decoration:none; }
-.navButton:hover { background:#b91f2e; color:#fff; }
+.navLink { color:#101e35; font-size:14px; font-weight:800; text-decoration:none; }
+.navLink:hover,.footerLinks a:hover { color:#9f1239; }
+.navButton { display:inline-flex; align-items:center; justify-content:center; min-height:46px; padding:0 20px; border-radius:9px; border:2px solid #ff3350; background:#fff; color:#101e35; font-size:14px; font-weight:800; text-decoration:none; box-shadow:0 0 0 1px rgba(255,51,80,.18),0 0 18px rgba(255,51,80,.38); }
+.navButton:hover { background:#fff5f7; color:#101e35; box-shadow:0 0 0 1px rgba(255,51,80,.35),0 0 24px rgba(255,51,80,.55); }
 .page { min-height:calc(100vh - 178px); display:grid; place-items:center; padding:48px 20px 72px; color:#172238; background:#f5f7f9; }
 .card { width:100%; max-width:500px; box-sizing:border-box; padding:clamp(28px,5vw,48px); border:1px solid #e2e7ec; border-radius:18px; background:#fff; box-shadow:0 18px 48px rgba(24,40,61,.09); }
 .eyebrow { margin:0 0 12px; color:#bd2637; font-size:11px; font-weight:800; letter-spacing:.17em; }
@@ -20,10 +20,10 @@
 .field { display:grid; gap:8px; color:#27364c; font-size:13px; font-weight:700; }
 .field input { width:100%; min-height:48px; box-sizing:border-box; padding:12px 14px; border:1px solid #d8dee7; border-radius:10px; background:#fbfcfd; color:#172238; font:inherit; font-weight:500; outline:none; }
 .field input:focus { border-color:#356c98; box-shadow:0 0 0 3px rgba(53,108,152,.14); }
-.primaryButton { min-height:50px; border:0; border-radius:9px; background:#d92334; color:#fff; cursor:pointer; font:inherit; font-weight:800; }
-.primaryButton:hover:not(:disabled) { background:#b91f2e; }
-.primaryButton:focus-visible,.navLink:focus-visible,.navButton:focus-visible,.tabs a:focus-visible,.backLink:focus-visible { outline:3px solid rgba(53,108,152,.55); outline-offset:3px; }
-.primaryButton:disabled { cursor:wait; opacity:.68; }
+.primaryButton { min-height:50px; border:0; border-radius:9px; background:#c41230; color:#fff; cursor:pointer; font:inherit; font-weight:800; box-shadow:0 0 0 1px rgba(255,51,80,.25),0 0 20px rgba(255,51,80,.42); }
+.primaryButton:hover:not(:disabled) { background:#e11d3a; box-shadow:0 0 0 1px rgba(255,51,80,.4),0 0 26px rgba(255,51,80,.58); }
+.primaryButton:focus-visible,.navLink:focus-visible,.navButton:focus-visible,.tabs a:focus-visible,.backLink:focus-visible { outline:3px solid #ff3350; outline-offset:3px; }
+.primaryButton:disabled { cursor:wait; opacity:.78; }
 .error,.notice { margin:0; padding:12px 14px; border-radius:10px; font-size:13px; line-height:1.5; }
 .error { background:#fff0f1; color:#a31625; }
 .notice { background:#edf7f1; color:#215a3a; }
@@ -33,15 +33,16 @@
 .footer { width:min(1200px,calc(100% - 56px)); min-height:88px; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:20px; color:#728094; font-size:12px; }
 .footerBrand { color:#273b54; font-weight:800; text-decoration:none; }
 .footerLinks { display:flex; gap:20px; }
-.footerLinks a { color:#46566b; font-weight:700; text-decoration:none; }
+.footerLinks a { color:#101e35; font-weight:800; text-decoration:none; }
 @media(max-width:560px) {
   .header,.footer { width:calc(100% - 36px); }
-  .header { min-height:72px; }
+  .header { min-height:72px; flex-wrap:wrap; gap:10px; padding:10px 0; }
   .brand { font-size:15px; }
   .brandMark { width:36px; height:36px; }
-  .nav { gap:13px; }
+  .nav { gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+  .navLink { display:none; }
   .navLink,.navButton { font-size:12px; }
-  .navButton { min-height:40px; padding:0 12px; }
+  .navButton { min-height:44px; padding:0 12px; white-space:nowrap; }
   .page { min-height:calc(100vh - 160px); padding:34px 18px 48px; }
   .card { padding:26px 22px; border-radius:16px; }
   .footer { padding:22px 0; align-items:flex-start; flex-direction:column; }

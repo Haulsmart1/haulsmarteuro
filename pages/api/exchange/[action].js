@@ -1,16 +1,18 @@
-import { parseSearchQuery } from "@/lib/exchange/searchParser.js";
-import { parseFreightIntake } from "@/lib/exchange/intakeParser.js";
-import { suggestMarketRate, rateBreakdown } from "@/lib/exchange/pricing.js";
-import { rankCarriers, rankBackhauls } from "@/lib/exchange/matching.js";
-import { parseComplianceDocument } from "@/lib/exchange/compliance.js";
-import { draftNegotiationReply, translateText } from "@/lib/exchange/negotiation.js";
-import { evaluatePostingGuard } from "@/lib/exchange/postingGuard.js";
-import { validateCounterOffer, acceptCounterOffer } from "@/lib/exchange/counterOffer.js";
-import { calculateLiability } from "@/lib/exchange/liability.js";
-import { estimateRoute } from "@/lib/exchange/geo.js";
-import { enhanceWithLlm } from "@/lib/exchange/llm.js";
-import { seedWorkspace } from "@/lib/exchange/seed.js";
-import { getRegion, isRegionId } from "@/lib/exchange/regions.js";
+import { parseSearchQuery } from "../../../lib/exchange/searchParser.js";
+import { parseFreightIntake } from "../../../lib/exchange/intakeParser.js";
+import { suggestMarketRate, rateBreakdown } from "../../../lib/exchange/pricing.js";
+import { rankCarriers, rankBackhauls } from "../../../lib/exchange/matching.js";
+import { parseComplianceDocument } from "../../../lib/exchange/compliance.js";
+import { draftNegotiationReply, translateText } from "../../../lib/exchange/negotiation.js";
+import { evaluatePostingGuard } from "../../../lib/exchange/postingGuard.js";
+import { validateCounterOffer, acceptCounterOffer } from "../../../lib/exchange/counterOffer.js";
+import { calculateLiability } from "../../../lib/exchange/liability.js";
+import { estimateRoute } from "../../../lib/exchange/geo.js";
+import { enhanceWithLlm } from "../../../lib/exchange/llm.js";
+import { seedWorkspace } from "../../../lib/exchange/seed.js";
+import { getRegion, isRegionId } from "../../../lib/exchange/regions.js";
+import { completeForwarderPost, enforceExchangePaywall, paywallResponse } from "../../../lib/billing/handlers.js";
+import { isPaywalledExchangeAction } from "../../../lib/billing/paywall.js";
 
 export const config = { api: { bodyParser: { sizeLimit: "1mb" } } };
 
@@ -25,6 +27,19 @@ export default async function handler(req, res) {
   const region = isRegionId(body.region) ? body.region : "uk-eu";
 
   try {
+    if (isPaywalledExchangeAction(action)) {
+      const gate = await enforceExchangePaywall(req, { action, region, role: body.role });
+      if (!gate.result.ok) return res.status(402).json(paywallResponse(gate.result));
+      req.billingGate = gate;
+    }
+    if (action === "list-loads") {
+      const seed = seedWorkspace(region);
+      return res.status(200).json({ loads: seed.loads, region, demo: true });
+    }
+    if (action === "list-vehicles") {
+      const seed = seedWorkspace(region);
+      return res.status(200).json({ vehicles: seed.vehicleOffers, region, demo: true });
+    }
     if (action === "parse-search") {
       const result = await enhanceWithLlm(
         `Parse freight search for region ${region}: ${body.text || ""}`,
@@ -60,7 +75,9 @@ export default async function handler(req, res) {
     if (action === "post-load") {
       const guard = evaluatePostingGuard({ ...body, region }, body.settings || { region });
       if (guard.blocked) return res.status(422).json({ error: "Load failed posting guardrails", guard });
-      return res.status(200).json({ ok: true, guard, demo: true });
+      const posted = await completeForwarderPost(req.billingGate?.user, req.billingGate?.account);
+      if (!posted.ok) return res.status(402).json({ error: posted.error, code: posted.code, payment_required: true });
+      return res.status(200).json({ ok: true, guard, demo: true, load_credits: posted.load_credits, credit_deducted: posted.deducted });
     }
     if (action === "counter-offer") {
       const check = validateCounterOffer(body.offer || {}, body.load || {});

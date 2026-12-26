@@ -10,7 +10,7 @@
     "lint:fix": "eslint . --ext .js,.jsx --fix",
     "test:enquiries": "node --test scripts/enquiry-capture.test.cjs scripts/enquiry-receipt-retry.test.cjs scripts/enquiry-staff.test.cjs scripts/operations-api.test.cjs",
     "test:exchange": "node --test lib/exchange/exchange.test.js",
-    "test": "node --test lib/*.test.js lib/exchange/*.test.js tests/*.test.js scripts/enquiry-capture.test.cjs scripts/enquiry-receipt-retry.test.cjs scripts/enquiry-staff.test.cjs scripts/operations-api.test.cjs",
+    "test": "node --test lib/*.test.js lib/billing/*.test.js lib/exchange/*.test.js tests/*.test.js scripts/enquiry-capture.test.cjs scripts/enquiry-receipt-retry.test.cjs scripts/enquiry-staff.test.cjs scripts/operations-api.test.cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "mobile:sync": "npm --prefix mobile run sync",
     "mobile:assets": "npm --prefix mobile run assets"
