@@ -50,6 +50,18 @@
 .map{height:280px;border-radius:12px;background:linear-gradient(180deg,#d9e7f5,#eef4ea);position:relative;overflow:hidden}
 .pin{position:absolute;width:12px;height:12px;border-radius:50%;background:#e52d42;border:2px solid #fff}
 .widgetBar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.fuelGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.fuelCard{background:#f4f7fb;border:1px solid #d9e2ec;border-radius:12px;padding:10px}
+.fuelCard p{margin:4px 0}
+.rateBreakdown{font-weight:800;background:#eef4ff;border-radius:8px;padding:10px}
+.greenBadge,.co2Pill,.highSecBadge,.lockBadge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:800}
+.greenBadge{background:#e9f7ee;color:#1d6a3a}
+.co2Pill{background:#e8f6ef;color:#0f6b3c}
+.highSecBadge{background:#3b1020;color:#fff}
+.lockBadge{display:grid;background:#fff0f1;color:#8d1c2a;border:1px solid #f0c2c8;border-radius:10px;padding:10px;margin:8px 0}
+.inclusions{border:1px solid #d9e2ec;border-radius:12px;padding:12px;margin:12px 0}
+.ferryAlert{background:#fff4d6;border-radius:8px;padding:8px}
+.catalogSelect{min-height:42px}
 @media(max-width:900px){
   .layout{grid-template-columns:1fr;min-height:calc(100vh - 74px - env(safe-area-inset-bottom))}
   .nav{display:none}
