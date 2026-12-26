@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { getSupabaseClient } from "../lib/supabaseClient";
 import PricingCalculator from "@/components/billing/PricingCalculator.js";
 import FuelSurchargeTracker from "@/components/exchange/FuelSurchargeTracker.js";
+import MemberDiscountCard from "@/components/billing/MemberDiscountCard.js";
 import { getRegion } from "@/lib/exchange/regions.js";
 import { COMPANY_ACCOUNTS_EMAIL, COMPANY_LEGAL, COMPANY_VAT, REGION_DISPLAY } from "@/lib/billing/pricing.js";
 import styles from "@/styles/pages/billing.module.css";
@@ -79,6 +80,7 @@ export default function BillingPage() {
         <div className={styles.fuelPreview}>
           <FuelSurchargeTracker cfg={getRegion("uk-eu")} compact />
         </div>
+        <MemberDiscountCard />
         <PricingCalculator
           token={token}
           billingConfigured={Boolean(billing?.billing_configured)}
