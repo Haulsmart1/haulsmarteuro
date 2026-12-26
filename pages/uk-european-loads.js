@@ -56,6 +56,7 @@ function ProfessionalTransportGuide() {
             ],
           }),
           (0, t.jsx)(n.default, { href: "/", children: "Back to Haulsmart" }),
+          (0, t.jsx)(n.default, {href:"/exchange",className:o.default.signIn,children:"Freight exchange"}),
           (0, t.jsx)(n.default, {href:"/login",className:o.default.signIn,children:"Sign in"}),
         ],
       }),

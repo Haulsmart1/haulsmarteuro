@@ -5,7 +5,7 @@ export default function Contact() {
     return (
       <div className="contact-form">
         <h1>Contact Us</h1>
-        <form action="mailto:help@haul-smart.com" method="post" enctype="text/plain">
+        <form action="mailto:accounts@silverlady.group" method="post" enctype="text/plain">
           <label>Name:</label>
           <input type="text" name="name" required />
           

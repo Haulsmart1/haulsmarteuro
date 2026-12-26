@@ -1,18 +1,21 @@
-.vercel
-node_modules
-node_modules
-node_modules
-node_modules
-node_modules
-node_modules
-node_modules
-EMAIL_HOST=smtp.ionos.co.uk
-EMAIL_PORT=465
-EMAIL_USER=help@haul-smart.com
-EMAIL_TO=help@haul-smart.com
+# Dependencies and Next.js build output
+node_modules/
+.next/
+out/
+dist/
+build/
 
-
+# Environment and secrets
 .env
 .env.*
 !.env.example
-.next/
+
+# Vercel / local tooling
+.vercel
+*.log
+.DS_Store
+coverage/
+.turbo
+next-env.d.ts
+tsconfig.tsbuildinfo
+tools/enquiry-review/node_modules/

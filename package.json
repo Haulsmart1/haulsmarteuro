@@ -8,7 +8,10 @@
     "start": "next start",
     "lint": "eslint .",
     "lint:fix": "eslint . --ext .js,.jsx --fix",
-    "test:enquiries": "node --test scripts/enquiry-capture.test.cjs scripts/enquiry-receipt-retry.test.cjs scripts/enquiry-staff.test.cjs scripts/operations-api.test.cjs"
+    "test:enquiries": "node --test scripts/enquiry-capture.test.cjs scripts/enquiry-receipt-retry.test.cjs scripts/enquiry-staff.test.cjs scripts/operations-api.test.cjs",
+    "test:exchange": "node --test lib/exchange/exchange.test.js",
+    "test": "node --test lib/*.test.js lib/exchange/*.test.js tests/*.test.js scripts/enquiry-capture.test.cjs scripts/enquiry-receipt-retry.test.cjs scripts/enquiry-staff.test.cjs scripts/operations-api.test.cjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.90.1",
@@ -18,6 +21,8 @@
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
     "dotenv-cli": "^11.0.0",
     "eslint": "^8.57.0",
     "eslint-config-next": "^15.3.3",
