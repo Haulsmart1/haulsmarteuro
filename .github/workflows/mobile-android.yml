@@ -32,7 +32,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK platform packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Install mobile dependencies
         run: npm ci
@@ -59,7 +64,7 @@ jobs:
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: haulsmart-android
+          name: haulsmart-android-${{ github.sha }}
           path: |
             mobile/android/app/build/outputs/apk/debug/*.apk
             mobile/android/app/build/outputs/bundle/release/*.aab

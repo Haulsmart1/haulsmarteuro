@@ -67,6 +67,6 @@ jobs:
       - name: Upload iOS simulator build log
         uses: actions/upload-artifact@v4
         with:
-          name: haulsmart-ios-simulator
+          name: haulsmart-ios-simulator-${{ github.sha }}
           path: ${{ runner.temp }}/haulsmart-ios
           if-no-files-found: warn
