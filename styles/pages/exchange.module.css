@@ -1,7 +1,9 @@
 .shell{min-height:100vh;background:#0f1b2d;color:#e8eef6;font-family:Inter,Arial,sans-serif;padding-top:env(safe-area-inset-top);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 .shell *{box-sizing:border-box}
 .top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;background:#101e35;border-bottom:1px solid #24344d;position:sticky;top:0;z-index:20}
-.signIn{text-decoration:none;padding:8px 12px}
+.signIn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;padding:8px 14px;min-height:44px;border:2px solid #fff;border-radius:8px;background:#fff;color:#101e35;font-weight:800;box-shadow:0 0 0 1px rgba(255,255,255,.55),0 0 18px rgba(255,255,255,.45)}
+.signIn:hover{background:#fff5f7;color:#101e35;box-shadow:0 0 0 1px #fff,0 0 24px rgba(255,255,255,.7)}
+.signIn:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .modeSwitch{display:flex;gap:6px}
 .modeSwitch button{border:1px solid #35507a;background:#16263f;color:#d7e3f4;padding:8px 12px;border-radius:8px;min-height:40px;font:inherit;cursor:pointer}
 .modeSwitch button[aria-pressed=true]{background:#e52d42;border-color:#e52d42;color:#fff}
@@ -19,7 +21,7 @@
 .region button{border:1px solid #35507a;background:#16263f;color:#d7e3f4;padding:8px 12px}
 .region button[aria-pressed=true]{background:#e52d42;border-color:#e52d42;color:#fff}
 .command{flex:1;min-width:240px;display:flex;gap:8px}
-.command input,.field input,.field select,.field textarea,.shell textarea,.shell input,.shell select{width:100%;min-height:42px;border:1px solid #35507a;border-radius:8px;background:#0c1728;color:#e8eef6;padding:8px 10px;font:inherit}
+.command input,.layout .field input,.layout .field select,.layout .field textarea,.layout textarea,.layout input,.layout select{width:100%;min-height:42px;border:1px solid #35507a;border-radius:8px;background:#0c1728;color:#e8eef6;padding:8px 10px;font:inherit}
 .layout{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:calc(100vh - 74px)}
 .nav{background:#122033;padding:16px;display:flex;flex-direction:column;gap:6px}
 .nav button{border:0;background:transparent;color:#c5d4e8;text-align:left;padding:10px 12px}

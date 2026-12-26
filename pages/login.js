@@ -79,7 +79,7 @@ export default function LoginPage() {
       </Link>
       <nav className={styles.nav} aria-label="Main navigation">
         <Link href="/exchange" className={styles.navLink}>Freight exchange</Link>
-        <Link href="/login" className={styles.navLink}>Sign in</Link>
+        <Link href="/login" className={styles.navButton}>Sign in</Link>
         <Link href="/register" className={styles.navButton}>Create account</Link>
       </nav>
     </header>
