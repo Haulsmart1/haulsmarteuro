@@ -27,9 +27,12 @@
   },
   "include": [
     "lib/exchange/**/*.js",
+    "lib/ops/**/*.js",
     "lib/native/**/*.js",
     "pages/exchange/**/*.js",
     "pages/api/exchange/**/*.js",
+    "pages/api/ops/**/*.js",
+    "pages/api/v1/**/*.js",
     "pages/dashboard.js",
     "pages/sitemap.xml.js",
     "components/exchange/**/*.js",

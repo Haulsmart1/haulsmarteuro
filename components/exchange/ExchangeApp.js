@@ -31,6 +31,9 @@ import { listenForDeepLinks, nativePlatform, registerPushNotifications } from "@
 import { DEFAULT_PUSH_PREFS, normalizePushPrefs } from "@/lib/exchange/pushRegister.js";
 import DocumentCapture from "@/components/exchange/DocumentCapture.js";
 import { DriverDocs, DriverGps, DriverLoads, DriverStatus } from "@/components/exchange/DriverMode.js";
+import FleetDrivers, { JobAssignmentForm } from "@/components/exchange/FleetDrivers.js";
+import IntegrationsPanel from "@/components/exchange/IntegrationsPanel.js";
+import EpodCertificate from "@/components/exchange/EpodCertificate.js";
 import PaywallGate from "@/components/billing/PaywallGate.js";
 import { getSupabaseClient } from "@/lib/supabaseClient.js";
 import { canAccessExchange } from "@/lib/billing/paywall.js";
@@ -43,7 +46,8 @@ const VIEWS = [
   ["vehicles", "Vehicle exchange"],
   ["orders", "Orders"],
   ["tracking", "Live tracking"],
-  ["fleet", "Fleet & routes"],
+  ["fleet", "Fleet & Drivers"],
+  ["integrations", "Integrations & API"],
   ["contractors", "Contractors"],
   ["messenger", "Messenger"],
   ["intake", "AI intake"],
@@ -245,9 +249,10 @@ export default function ExchangeApp() {
           {mode === "dispatcher" && view === "loads" && <Loads state={state} setState={setState} cfg={cfg} filters={filters} setFilters={setFilters} selected={selected} setSelectedId={setSelectedId} setNotice={setNotice} setNoticeTone={setNoticeTone} token={token} />}
           {mode === "dispatcher" && view === "create-freight" && <CreateFreight state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} intakeDraft={intakeDraft} token={token} />}
           {mode === "dispatcher" && view === "vehicles" && <Vehicles state={state} setState={setState} cfg={cfg} />}
-          {mode === "dispatcher" && view === "orders" && <Orders state={state} setState={setState} cfg={cfg} />}
+          {mode === "dispatcher" && view === "orders" && <Orders state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
           {mode === "dispatcher" && view === "tracking" && <Tracking state={state} setState={setState} cfg={cfg} />}
-          {mode === "dispatcher" && view === "fleet" && <Fleet state={state} cfg={cfg} />}
+          {mode === "dispatcher" && view === "fleet" && <FleetDrivers state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
+          {mode === "dispatcher" && view === "integrations" && <IntegrationsPanel setNotice={setNotice} setNoticeTone={setNoticeTone} />}
           {mode === "dispatcher" && view === "contractors" && <Contractors state={state} setState={setState} />}
           {mode === "dispatcher" && view === "messenger" && <Messenger state={state} setState={setState} cfg={cfg} selected={selected} token={token} />}
           {mode === "dispatcher" && view === "intake" && <Intake cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} setIntakeDraft={setIntakeDraft} go={go} />}
@@ -702,21 +707,29 @@ function Vehicles({ state, setState, cfg }) {
   );
 }
 
-function Orders({ state, setState, cfg }) {
+function Orders({ state, setState, cfg, setNotice, setNoticeTone }) {
   const [tab, setTab] = useState("sent");
-  const rows = state.orders.filter((o) => tab === "archive" ? o.status === "invoiced" : (o.direction || "sent") === tab);
+  const rows = state.orders.filter((o) => tab === "archive" ? o.status === "invoiced" || o.status === "delivered" : (o.direction || "sent") === tab);
   return (
     <section>
       <h1>Orders</h1>
       <div className={styles.row}>{["sent", "received", "archive"].map((id) => <button key={id} className={styles.chip} aria-pressed={tab === id} onClick={() => setTab(id)}>{id}</button>)}</div>
-      {rows.map((order) => (
+      {rows.map((order) => {
+        const load = (state.loads || []).find((row) => row.id === order.loadId);
+        const epod = (state.epods || []).find((row) => row.orderId === order.id || row.loadId === order.loadId);
+        const invoice = (state.invoices || []).find((row) => row.orderId === order.id || row.loadId === order.loadId);
+        return (
         <article key={order.id} className={styles.card}>
           <h2>{order.id}</h2>
           <p>{order.carrierName} · {order.status} · {formatMoney(order.price, order.currency, cfg.id)}</p>
+          {order.vehicleReg && <p>{order.vehicleReg} · {order.driverName}</p>}
           {order.inclusionsSummary && <p>{order.inclusionsSummary}</p>}
           <p className={styles.muted}>Local {order.localTz} · user {order.userTz}</p>
           <p>Documents: {(order.documents || []).join(", ")}</p>
           <p>Milestones: {(order.milestones || []).join(" → ")}</p>
+          {invoice && <p>Invoice {invoice.id} · {invoice.totals?.gross} {invoice.currency} · {invoice.sync?.status}</p>}
+          <JobAssignmentForm state={state} setState={setState} order={order} load={load} setNotice={setNotice} setNoticeTone={setNoticeTone} />
+          {epod && <EpodCertificate epod={epod} job={order} />}
           <DocumentCapture
             label="Scan CMR / POD"
             onCapture={(photo) => {
@@ -728,7 +741,8 @@ function Orders({ state, setState, cfg }) {
             }}
           />
         </article>
-      ))}
+        );
+      })}
     </section>
   );
 }
@@ -752,29 +766,6 @@ function Tracking({ state, setState, cfg }) {
           </div>
           <table className={`${styles.table} ${styles.desktopOnly}`}><thead><tr><th>Vehicle</th><th>Driver</th><th>ETA</th><th>Next</th><th>Delay</th><th>GPS</th></tr></thead><tbody>{rows.map((t) => <tr key={t.id}><td>{t.vehicleReg}</td><td>{t.driver}</td><td>{t.eta}</td><td>{t.nextOp}</td><td>{t.delayMin} min {cfg.id === "us" ? "· ELD/HOS watch" : ""}</td><td>{t.lat}, {t.lon}</td></tr>)}</tbody></table>
         </>}
-    </section>
-  );
-}
-
-function Fleet({ state, cfg }) {
-  const [origin, setOrigin] = useState(cfg.id === "us" ? "Dallas" : cfg.id === "au" ? "Sydney" : cfg.id === "asia" ? "Singapore" : "Manchester");
-  const [destination, setDestination] = useState(cfg.id === "us" ? "Chicago" : cfg.id === "au" ? "Melbourne" : cfg.id === "asia" ? "Kuala Lumpur" : "Rotterdam");
-  const route = estimateRoute(origin, destination);
-  const fuel = route.ok ? round(route.distanceKm * 0.32, 0) : 0;
-  const tolls = route.ok ? round(route.distanceKm * 0.11, 0) : 0;
-  return (
-    <section>
-      <h1>Fleet & route calculator</h1>
-      <div className={styles.grid}>{state.fleet.map((v) => <article key={v.id} className={styles.card}><h3>{v.registration}</h3><p>{v.type}</p><p>{v.telematics ? "Telematics live" : "No telematics"}</p></article>)}</div>
-      <div className={styles.card}>
-        <h2>HGV route calculator</h2>
-        <div className={styles.filters}>
-          <label className={styles.field}>From<input value={origin} onChange={(e) => setOrigin(e.target.value)} /></label>
-          <label className={styles.field}>To<input value={destination} onChange={(e) => setDestination(e.target.value)} /></label>
-        </div>
-        {route.ok ? <p>{route.distanceKm} km · {route.durationHours} h · fuel ~{fuel} · tolls ~{tolls} · margin uses AI rate minus cost.</p> : <p>{route.message}</p>}
-        {(route.restrictions || []).map((r) => <p key={r} className={styles.muted}>{r}</p>)}
-      </div>
     </section>
   );
 }
