@@ -1,8 +1,12 @@
 import Link from "next/link";
 import PricingCalculator from "@/components/billing/PricingCalculator.js";
+import NativeInactiveGate from "@/components/billing/NativeInactiveGate.js";
 import styles from "@/styles/pages/billing.module.css";
 
-export default function PaywallGate({ billing, token, onNeedSignIn = undefined }) {
+export default function PaywallGate({ billing, token, onNeedSignIn = undefined, nativeShell = false, onSignOut }) {
+  if (nativeShell) {
+    return <NativeInactiveGate signedIn={Boolean(billing?.authenticated)} onSignOut={onSignOut} />;
+  }
   const signedIn = Boolean(billing?.authenticated);
   return (
     <section className={styles.gate} aria-labelledby="paywall-title">

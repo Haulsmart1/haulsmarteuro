@@ -7,10 +7,11 @@ const config = {
   appName: "HaulSmart",
   webDir: "www",
   backgroundColor: "#101e35",
+  appendUserAgent: "HaulSmartNative/1.0",
   server: {
     url: serverUrl,
     errorPath: "index.html",
-    cleartext: serverUrl.startsWith("http://"),
+    cleartext: false,
     androidScheme: "https",
     allowNavigation: [
       "www.haulsmart-europe.com",
@@ -36,7 +37,7 @@ const config = {
     scheme: "HaulSmart",
   },
   android: {
-    allowMixedContent: serverUrl.startsWith("http://"),
+    allowMixedContent: false,
   },
 };
 

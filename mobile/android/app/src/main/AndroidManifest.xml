@@ -8,7 +8,8 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation"
@@ -44,6 +45,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="www.haulsmart-europe.com" android:pathPrefix="/exchange" />
                 <data android:scheme="https" android:host="haulsmart-europe.com" android:pathPrefix="/exchange" />
+                <data android:scheme="https" android:host="www.haulsmart-europe.com" android:pathPrefix="/login" />
+                <data android:scheme="https" android:host="www.haulsmart-europe.com" android:pathPrefix="/register" />
+                <data android:scheme="https" android:host="www.haulsmart-europe.com" android:pathPrefix="/delete-account" />
             </intent-filter>
 
         </activity>
@@ -61,8 +65,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Photo picker / camera capture do not need broad gallery access. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

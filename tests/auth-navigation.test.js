@@ -41,6 +41,7 @@ function fixture(pathname, query = {}, observe) {
     } }) },
     "../lib/authReturn": { getAuthReturnUrl: (origin) => `${origin}/login` },
     "../lib/loginSession": { observeLoginSession: (auth, callbacks) => { observe?.(callbacks); return () => {}; } },
+    "../lib/native/shell.js": { isNativeAppClient: () => false },
     "../styles/pages/auth.module.css": { default: {} },
   };
   const source = readFileSync(new URL("../pages/login.js", import.meta.url), "utf8");

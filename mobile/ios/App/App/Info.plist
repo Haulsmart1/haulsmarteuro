@@ -24,11 +24,11 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.silverlady.haulsmart</string>
+			<string>app.haulsmart.ios</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>haulsmart</string>
-				<string>com.silverlady.haulsmart</string>
+				<string>app.haulsmart.ios</string>
 			</array>
 		</dict>
 	</array>
