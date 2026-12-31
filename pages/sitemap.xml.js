@@ -5,6 +5,8 @@ const ROUTES = [
   "/register/",
   "/portal/",
   "/privacy/",
+  "/terms/",
+  "/delete-account/",
   "/enquiry-terms/",
   "/uk-european-loads/",
   "/operations/enquiries/",

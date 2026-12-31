@@ -5,24 +5,32 @@ import { getSupabaseClient } from "../lib/supabaseClient";
 import PricingCalculator from "@/components/billing/PricingCalculator.js";
 import FuelSurchargeTracker from "@/components/exchange/FuelSurchargeTracker.js";
 import MemberDiscountCard from "@/components/billing/MemberDiscountCard.js";
+import NativeInactiveGate from "@/components/billing/NativeInactiveGate.js";
 import { getRegion } from "@/lib/exchange/regions.js";
 import { COMPANY_ACCOUNTS_EMAIL, COMPANY_LEGAL, COMPANY_VAT, REGION_DISPLAY } from "@/lib/billing/pricing.js";
+import { isNativeAppClient, isNativeShellRequest, nativeFetchHeaders } from "@/lib/native/shell.js";
 import styles from "@/styles/pages/billing.module.css";
+
+export async function getServerSideProps({ req }) {
+  return { props: { nativeShell: isNativeShellRequest(req) } };
+}
 
 async function loadStatus(token) {
   const response = await fetch("/api/billing/status/", {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: nativeFetchHeaders(token),
     cache: "no-store",
   });
   return response.json();
 }
 
-export default function BillingPage() {
+export default function BillingPage({ nativeShell: nativeFromServer = false }) {
   const [token, setToken] = useState("");
   const [billing, setBilling] = useState(null);
   const [error, setError] = useState("");
+  const [nativeShell, setNativeShell] = useState(nativeFromServer);
 
   useEffect(() => {
+    setNativeShell(nativeFromServer || isNativeAppClient());
     let active = true;
     async function refresh() {
       try {
@@ -34,12 +42,31 @@ export default function BillingPage() {
         setToken(nextToken);
         setBilling(status);
       } catch {
-        if (active) setError("Billing status could not be loaded.");
+        if (active) setError("Account status could not be loaded.");
       }
     }
     refresh();
     return () => { active = false; };
   }, []);
+
+  async function signOut() {
+    const client = getSupabaseClient();
+    await client?.auth.signOut();
+    window.location.assign("/login?next=/exchange");
+  }
+
+  if (nativeShell) {
+    return (
+      <div className={styles.page}>
+        <Head>
+          <title>Account status | HaulSmart</title>
+        </Head>
+        <main className={styles.main}>
+          <NativeInactiveGate signedIn={Boolean(billing?.authenticated)} onSignOut={signOut} />
+        </main>
+      </div>
+    );
+  }
 
   const paid = Boolean(billing?.onboarding_paid);
 

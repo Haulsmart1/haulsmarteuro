@@ -6,12 +6,17 @@ import EpodForm from "@/components/exchange/EpodForm.js";
 import { DRIVER_MILESTONE_LABELS, milestoneLabel, nextMilestone, transitionMilestone, trackingCopyForMilestone } from "@/lib/exchange/milestones.js";
 import { parseComplianceDocument } from "@/lib/exchange/compliance.js";
 import { readCurrentPosition } from "@/lib/native/device.js";
+import { nativeFetchHeaders } from "@/lib/native/shell.js";
+import { getSupabaseClient } from "@/lib/supabaseClient.js";
 
 async function postJson(path, body) {
   try {
+    const client = getSupabaseClient();
+    const session = client ? await client.auth.getSession() : null;
+    const token = session?.data?.session?.access_token || "";
     const response = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...nativeFetchHeaders(token) },
       body: JSON.stringify(body),
     });
     return await response.json();

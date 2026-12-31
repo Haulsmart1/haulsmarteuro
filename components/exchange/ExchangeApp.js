@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { useEffect, useMemo, useState } from "react";
 import styles from "@/styles/pages/exchange.module.css";
-import { REGIONS, REGION_IDS, getRegion } from "@/lib/exchange/regions.js";
+import { REGIONS, REGION_IDS, getRegion, defaultSettingsForRegion } from "@/lib/exchange/regions.js";
 import { loadExchangeState, loadRegionPreference, saveExchangeState, saveRegionPreference } from "@/lib/exchange/store.js";
 import { parseSearchQuery } from "@/lib/exchange/searchParser.js";
 import { parseFreightIntake } from "@/lib/exchange/intakeParser.js";
@@ -28,6 +28,7 @@ import { parseAdr, verifyAdrCompliance } from "@/lib/exchange/adr.js";
 import { loadAppMode, saveAppMode } from "@/lib/exchange/store.js";
 import { DISPATCHER_MORE, parseDeepLink, tabsForMode } from "@/lib/exchange/mobile.js";
 import { listenForDeepLinks, nativePlatform, registerPushNotifications } from "@/lib/native/device.js";
+import { isNativeAppClient, nativeFetchHeaders } from "@/lib/native/shell.js";
 import { DEFAULT_PUSH_PREFS, normalizePushPrefs } from "@/lib/exchange/pushRegister.js";
 import DocumentCapture from "@/components/exchange/DocumentCapture.js";
 import { DriverDocs, DriverGps, DriverLoads, DriverStatus } from "@/components/exchange/DriverMode.js";
@@ -65,7 +66,7 @@ async function api(action, body, token) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...nativeFetchHeaders(token),
       },
       body: JSON.stringify(body),
     });
@@ -79,7 +80,7 @@ async function api(action, body, token) {
 async function loadBilling(token) {
   try {
     const response = await fetch("/api/billing/status/", {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: nativeFetchHeaders(token),
       cache: "no-store",
     });
     return await response.json();
@@ -88,7 +89,7 @@ async function loadBilling(token) {
   }
 }
 
-export default function ExchangeApp() {
+export default function ExchangeApp({ nativeShell: nativeFromServer = false }) {
   const router = useRouter();
   const view = String(router.query.view?.[0] || "dashboard");
   const queryRegion = typeof router.query.region === "string" ? router.query.region : "";
@@ -104,13 +105,28 @@ export default function ExchangeApp() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [token, setToken] = useState("");
   const [billing, setBilling] = useState(null);
+  const [nativeShell, setNativeShell] = useState(nativeFromServer);
   const cfg = getRegion(region);
+
+  useEffect(() => {
+    setNativeShell(nativeFromServer || isNativeAppClient());
+  }, [nativeFromServer]);
 
   useEffect(() => {
     if (!router.isReady) return;
     const next = loadRegionPreference(queryRegion);
     setRegion(next);
-    setState(loadExchangeState(next));
+    const cached = loadExchangeState(next);
+    setState({
+      ...cached,
+      loads: [],
+      vehicleOffers: [],
+      orders: [],
+      threads: [],
+      counterOffers: [],
+      demo: false,
+      settings: cached.settings || defaultSettingsForRegion(/** @type {import("@/lib/exchange/regions.js").RegionId} */ (next)),
+    });
     setMode(loadAppMode());
   }, [router.isReady, queryRegion]);
 
@@ -132,6 +148,23 @@ export default function ExchangeApp() {
   useEffect(() => {
     if (state) saveExchangeState(state);
   }, [state]);
+
+  useEffect(() => {
+    if (!token || !region) return undefined;
+    let active = true;
+    api("workspace", { region }, token).then((remote) => {
+      if (!active || !remote || remote.httpStatus >= 400 || !Array.isArray(remote.loads)) return;
+      setState((current) => ({
+        ...(current || {}),
+        ...remote,
+        region,
+        settings: remote.settings || current?.settings,
+        widgets: remote.widgets || current?.widgets,
+        demo: false,
+      }));
+    });
+    return () => { active = false; };
+  }, [token, region, billing?.onboarding_paid]);
 
   useEffect(() => {
     let stop = () => {};
@@ -219,15 +252,34 @@ export default function ExchangeApp() {
             <button className={styles.primary} type="submit">Search</button>
           </form>
         )}
-        <Link href="/billing" className={`${styles.ghost} ${styles.signIn}`}>Billing</Link>
-        <Link href="/login" className={`${styles.ghost} ${styles.signIn}`}>Sign in</Link>
+        {!nativeShell && <Link href="/billing" className={`${styles.ghost} ${styles.signIn}`}>Billing</Link>}
+        {billing?.authenticated ? (
+          <button type="button" className={`${styles.ghost} ${styles.signIn}`} onClick={async () => {
+            const client = getSupabaseClient();
+            await client?.auth.signOut();
+            setToken("");
+            setBilling({ authenticated: false, billing_configured: false, onboarding_paid: false, load_credits: 0, subscribed_regions: [] });
+          }}>Sign out</button>
+        ) : (
+          <Link href="/login?next=/exchange" className={`${styles.ghost} ${styles.signIn}`}>Sign in</Link>
+        )}
       </header>
       {!billing ? (
         <main className={styles.main}><p style={{ padding: 24 }}>Checking prepaid access…</p></main>
       ) : !unlocked ? (
         <main className={styles.main}>
-          <FuelSurchargeTracker cfg={cfg} compact />
-          <PaywallGate billing={billing} token={token} />
+          {!nativeShell && <FuelSurchargeTracker cfg={cfg} compact />}
+          <PaywallGate
+            billing={billing}
+            token={token}
+            nativeShell={nativeShell}
+            onSignOut={async () => {
+              const client = getSupabaseClient();
+              await client?.auth.signOut();
+              setToken("");
+              setBilling({ authenticated: false, billing_configured: false, onboarding_paid: false, load_credits: 0, subscribed_regions: [] });
+            }}
+          />
         </main>
       ) : (
       <div className={styles.layout}>
@@ -242,7 +294,7 @@ export default function ExchangeApp() {
             {billing.role === "forwarder"
               ? ` ${billing.load_credits} load credit${billing.load_credits === 1 ? "" : "s"} remaining.`
               : ` ${billing.vehicle_count || 0} vehicle${billing.vehicle_count === 1 ? "" : "s"} · paid until ${billing.carrier_paid_until ? new Date(billing.carrier_paid_until).toLocaleDateString("en-GB") : "n/a"} · ${(billing.subscribed_regions || []).map((id) => REGION_DISPLAY[id]?.label || id).join(", ")}.`}
-            {" "}<Link href="/billing">Top up or renew</Link>
+            {!nativeShell && <>{" "}<Link href="/billing">Top up or renew</Link></>}
           </p>
           {notice && <p className={noticeTone === "alert" ? styles.alert : styles.ok}>{notice}</p>}
           {mode === "dispatcher" && view === "dashboard" && <Dashboard state={state} setState={setState} cfg={cfg} />}
@@ -253,11 +305,11 @@ export default function ExchangeApp() {
           {mode === "dispatcher" && view === "tracking" && <Tracking state={state} setState={setState} cfg={cfg} />}
           {mode === "dispatcher" && view === "fleet" && <FleetDrivers state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
           {mode === "dispatcher" && view === "integrations" && <IntegrationsPanel setNotice={setNotice} setNoticeTone={setNoticeTone} />}
-          {mode === "dispatcher" && view === "contractors" && <Contractors state={state} setState={setState} />}
+          {mode === "dispatcher" && view === "contractors" && <Contractors state={state} setState={setState} token={token} />}
           {mode === "dispatcher" && view === "messenger" && <Messenger state={state} setState={setState} cfg={cfg} selected={selected} token={token} />}
           {mode === "dispatcher" && view === "intake" && <Intake cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} setIntakeDraft={setIntakeDraft} go={go} />}
           {mode === "dispatcher" && view === "compliance" && <Compliance cfg={cfg} setState={setState} />}
-          {view === "settings" && <Settings state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
+          {view === "settings" && <Settings state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} token={token} />}
           {(mode === "driver" || view.startsWith("driver-")) && view === "driver-loads" && <DriverLoads state={state} cfg={cfg} />}
           {view === "driver-status" && <DriverStatus state={state} setState={setState} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
           {view === "driver-gps" && <DriverGps state={state} setState={setState} cfg={cfg} setNotice={setNotice} setNoticeTone={setNoticeTone} />}
@@ -406,6 +458,7 @@ function Loads({ state, setState, cfg, filters, setFilters, selected, setSelecte
           <AcceptLoadForm load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} token={token} />
           <CounterOfferForm load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} token={token} />
           <IncomingOffers load={active} state={state} setState={setState} cfg={cfg} setNotice={setNotice} />
+          <ModerationActions targetType="load" targetId={active.id} ownerId={active.ownerId} token={token} setNotice={setNotice} />
         </>}
         {!active && <p>No loads match this search.</p>}
       </aside>
@@ -604,7 +657,7 @@ function CreateFreight({ state, setState, cfg, setNotice, setNoticeTone, intakeD
         return;
       }
       const from = estimateRoute(form.origin, form.destination);
-      const load = {
+      const load = remote?.load || {
         id: `L-${Date.now()}`,
         region: cfg.id,
         originCity: from.origin?.city || form.origin,
@@ -770,14 +823,14 @@ function Tracking({ state, setState, cfg }) {
   );
 }
 
-function Contractors({ state, setState }) {
+function Contractors({ state, setState, token }) {
   const [hideSuspended, setHideSuspended] = useState(true);
   const rows = state.contractors.filter((c) => !hideSuspended || !c.suspended);
   return (
     <section>
       <h1>Contractors, trust & fixed lanes</h1>
       <label><input type="checkbox" checked={hideSuspended} onChange={(e) => setHideSuspended(e.target.checked)} /> Hide suspended / blacklist</label>
-      {rows.map((c) => <article key={c.id} className={styles.card}><h2>{c.name}</h2><p>Rating {c.rating} · tenure {c.tenureMonths} months · trust {c.trustScore} ({c.trust.band})</p><p className={styles.muted}>{c.trust.factors.join(" · ")}</p><p>{(c.certificates || []).join(", ")}</p></article>)}
+      {rows.map((c) => <article key={c.id} className={styles.card}><h2>{c.name}</h2><p>Rating {c.rating} · tenure {c.tenureMonths} months · trust {c.trustScore} ({c.trust.band})</p><p className={styles.muted}>{c.trust.factors.join(" · ")}</p><p>{(c.certificates || []).join(", ")}</p><ModerationActions targetType="profile" targetId={c.id} ownerId={c.ownerId} token={token} setNotice={() => {}} /></article>)}
       <h2>Fixed lanes</h2>
       {state.lanes.map((lane) => <article key={lane.id} className={styles.card}>{lane.origin} → {lane.destination} · auto-accept {lane.autoAccept ? "on" : "off"} · max {lane.maxPrice} {lane.currency}</article>)}
       <button className={styles.ghost} type="button" onClick={() => setState({ ...state, contractors: state.contractors.map((c, i) => i === 0 ? { ...c, rating: Math.min(5, c.rating + 0.1) } : c) })}>Edit rating (72h window)</button>
@@ -794,10 +847,12 @@ function Messenger({ state, setState, cfg, selected, token }) {
     <section className={styles.split}>
       <div className={styles.card}>
         <h1>Messenger · {thread.counterparty}</h1>
-        {thread.messages.map((m) => <p key={m.id}><strong>{m.from}:</strong> {m.text}</p>)}
-        <form onSubmit={(e) => {
+        {(thread.messages || []).map((m) => <p key={m.id}><strong>{m.from}:</strong> {m.text} <ModerationActions targetType="message" targetId={m.id} ownerId={m.senderId} token={token} setNotice={() => {}} /></p>)}
+        <form onSubmit={async (e) => {
           e.preventDefault();
-          setState({ ...state, threads: state.threads.map((t) => t.id === thread.id ? { ...t, messages: [...t.messages, { id: `m-${Date.now()}`, from: "you", text, at: new Date().toISOString() }] } : t) });
+          const remote = await api("send-message", { threadId: thread.id, loadId: thread.loadId, text, region: cfg.id, counterparty: thread.counterparty }, token);
+          const message = remote?.message || { id: `m-${Date.now()}`, from: "you", text, at: new Date().toISOString() };
+          setState({ ...state, threads: state.threads.map((t) => t.id === thread.id ? { ...t, messages: [...(t.messages || []), message] } : t) });
           setText("");
         }}>
           <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} />
@@ -867,7 +922,7 @@ function Compliance({ cfg, setState }) {
   );
 }
 
-function Settings({ state, setState, cfg, setNotice, setNoticeTone }) {
+function Settings({ state, setState, cfg, setNotice, setNoticeTone, token }) {
   const settings = state.settings;
   const prefs = normalizePushPrefs(state.notificationPrefs || DEFAULT_PUSH_PREFS);
   return (
@@ -943,14 +998,37 @@ function Settings({ state, setState, cfg, setNotice, setNoticeTone }) {
             return;
           }
           const platform = nativePlatform() === "ios" || nativePlatform() === "android" ? nativePlatform() : "web";
-          const payload = await api("push-register", { token: registration.token, platform, prefs, region: cfg.id });
+          const payload = await fetch("/api/exchange/push-register/", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...nativeFetchHeaders(token) },
+            body: JSON.stringify({ token: registration.token, platform, prefs, region: cfg.id }),
+          }).then((response) => response.json()).catch(() => ({ ok: false }));
           setNoticeTone?.(payload.ok ? "ok" : "alert");
           setNotice?.(payload.ok ? "Device registered for exchange alerts." : (payload.errors || ["Push registration failed."]).join(" "));
         }}
       >
         Enable push notifications
       </button>
-      <p className={styles.muted}>Floors are enforced in Create freight and on `/api/exchange/post-load`. Region preference is stored locally and in `hs_workspace_prefs.region` after migration.</p>
+      <p className={styles.muted}>Floors are enforced in Create freight and on `/api/exchange/post-load`. Workspace data is stored on the HaulSmart server for signed-in accounts.</p>
+      <h2>Account</h2>
+      <p><Link href="/privacy">Privacy policy</Link> · <Link href="/terms">User terms</Link> · <Link href="/delete-account">Delete account</Link></p>
     </section>
+  );
+}
+
+function ModerationActions({ targetType, targetId, ownerId, token, setNotice }) {
+  return (
+    <span className={styles.row}>
+      <button className={styles.ghost} type="button" onClick={async () => {
+        const remote = await api("report", { targetType, targetId, reason: "user_report", details: `${targetType} reported from the exchange` }, token);
+        setNotice?.(remote?.ok ? "Report sent to operations." : (remote?.error || "Report could not be sent."));
+      }}>Report</button>
+      {ownerId && (
+        <button className={styles.ghost} type="button" onClick={async () => {
+          const remote = await api("block", { blockedId: ownerId }, token);
+          setNotice?.(remote?.ok ? "Account blocked." : (remote?.error || "Block could not be saved."));
+        }}>Block</button>
+      )}
+    </span>
   );
 }

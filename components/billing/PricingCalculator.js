@@ -13,6 +13,7 @@ import {
   quoteOnboarding,
 } from "@/lib/billing/pricing.js";
 import styles from "@/styles/pages/billing.module.css";
+import { isNativeAppClient } from "@/lib/native/shell.js";
 
 async function startCheckout(payload, token) {
   const response = await fetch("/api/billing/checkout/", {
@@ -60,6 +61,10 @@ export default function PricingCalculator({
 
   async function checkout(kind) {
     setError("");
+    if (isNativeAppClient()) {
+      setError("Checkout is not available in the HaulSmart app.");
+      return;
+    }
     if (!token) {
       onNeedSignIn?.();
       setError("Sign in before paying. Prepaid access starts after Square confirms payment.");

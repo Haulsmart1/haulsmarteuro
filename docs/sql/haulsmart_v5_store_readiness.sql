@@ -1,0 +1,2 @@
+-- Apply supabase/migrations/202612310001_store_readiness.sql with the migration owner.
+-- That file is the source of truth for store-readiness tables, indexes and RLS.
